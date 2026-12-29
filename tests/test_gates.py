@@ -53,6 +53,15 @@ def project(tmp_path):
     return tmp_path
 
 
+@pytest.fixture
+def closed(project):
+    """A project whose last phase is COMPLETED: the only place for a light review."""
+    write(project, STATE, {"phase": 1, "created_at": "2026-01-01T00:00:00Z", "current_phase": 1,
+                           "current_state": "COMPLETED", "completed_phases": [1]})
+    commit(project, "closed")
+    return project
+
+
 def machine(root):
     return StateMachine(str(root / STATE), agents_yaml_path=str(root / "AGENTS.yaml"))
 
@@ -270,38 +279,303 @@ def light(root, sha, **kwargs):
     return commit(root, "light")
 
 
-def test_light_review(project):
-    base = git(project, "rev-parse", "HEAD")
-    write(project, "src/app.py", "def add(a, b):\n    return b + a\n")
-    sha = commit(project)
+def test_light_review(closed):
+    base = git(closed, "rev-parse", "HEAD")
+    write(closed, "src/app.py", "def add(a, b):\n    return b + a\n")
+    sha = commit(closed)
     with pytest.raises(gates.GateError, match="requirements"):
-        gates.check_push(project, base, light(project, sha, requirements=[]))
-    assert gates.check_push(project, base, light(project, sha)) == "approved by light review"
+        gates.check_push(closed, base, light(closed, sha, requirements=[]))
+    assert gates.check_push(closed, base, light(closed, sha)) == "approved by light review"
 
 
 @pytest.mark.parametrize("path", [
     "pyproject.toml", "sdd/state-machine/STATE_MACHINE.yaml", "sdd/gates.py", "AGENTS.yaml",
     ".github/workflows/ci.yml", "tests/conftest.py", "docs/GATES.md", "setup.py",
     "sdd/verdicts/run.py", "sdd/handoffs/run.sh",
+    "README.md.py", "CHANGELOG.md.sh", "tests/__init__.py", "tests/deep/__init__.py",
 ])
-def test_light_review_never_covers_the_gates(project, path):
-    base = git(project, "rev-parse", "HEAD")
-    write(project, path, "x: 1\n")
+def test_light_review_never_covers_the_gates(closed, path):
+    base = git(closed, "rev-parse", "HEAD")
+    write(closed, path, "x: 1\n")
     with pytest.raises(gates.GateError, match="protected"):
-        gates.check_push(project, base, light(project, commit(project)))
+        gates.check_push(closed, base, light(closed, commit(closed)))
 
 
-def test_light_paths_come_from_the_protected_branch(project):
-    config = {"light_review": {"paths": ["docs/", "sdd/"]}, "roles": {}}
-    write(project, "AGENTS.yaml", config)
+def test_light_paths_come_from_the_protected_branch(closed):
+    write(closed, "AGENTS.yaml", {"light_review": {"paths": ["docs/", "sdd/", "README.md"]}})
+    base = commit(closed)
+    # What the pull request says about itself does not count.
+    write(closed, "AGENTS.yaml", {"light_review": {"paths": ["src/", "AGENTS.yaml"]}})
+    write(closed, "src/app.py", "x = 1\n")
+    with pytest.raises(gates.GateError, match="AGENTS.yaml, src/app.py"):
+        gates.check_push(closed, base, light(closed, commit(closed)))
+    git(closed, "reset", "-q", "--hard", base)
+    write(closed, "sdd/gates.py", "x = 1\n")
+    with pytest.raises(gates.GateError, match="sdd/gates.py"):
+        gates.check_push(closed, base, light(closed, commit(closed)))
+
+
+@pytest.mark.parametrize("state", ["DRAFT", "REFINED", "LOCKED", "IMPLEMENTING", "AUDITING"])
+def test_no_light_review_while_a_phase_is_open(project, state):
+    data = yaml.safe_load((project / STATE).read_text())
+    write(project, STATE, {**data, "current_state": state,
+                           "lock": gates.fingerprint(gates.disk_reader(project), 1)})
     base = commit(project)
     write(project, "src/app.py", "x = 1\n")
-    with pytest.raises(gates.GateError, match="protected"):
+    with pytest.raises(gates.GateError):
         gates.check_push(project, base, light(project, commit(project)))
-    write(project, "src/app.py", "def add(a, b):\n    return a + b\n")
-    write(project, "sdd/gates.py", "x = 1\n")
-    with pytest.raises(gates.GateError, match="sdd/gates.py"):
-        gates.check_push(project, base, light(project, commit(project)))
+
+
+def test_symlink_is_not_bookkeeping(closed):
+    base = git(closed, "rev-parse", "HEAD")
+    (closed / "sdd/handoffs").mkdir(parents=True)
+    (closed / "sdd/handoffs/note.md").symlink_to("../../src/app.py")
+    with pytest.raises(gates.GateError):
+        gates.check_push(closed, base, commit(closed))
+
+
+def test_deleting_a_verdict_or_storing_other_yaml_is_not_bookkeeping(closed):
+    write(closed, VERDICT, verdict(git(closed, "rev-parse", "HEAD")))
+    base = commit(closed)
+    (closed / VERDICT).unlink()
+    with pytest.raises(gates.GateError, match="mixes|protected"):
+        gates.check_push(closed, base, commit(closed))
+    git(closed, "reset", "-q", "--hard", base)
+    write(closed, "sdd/verdicts/note.yaml", {"any": "thing"})
+    with pytest.raises(gates.GateError, match="mixes"):
+        gates.check_push(closed, base, commit(closed))
+
+
+def amended(root, change):
+    """Contract and fingerprint replaced by hand, with `change` applied to the state."""
+    write(root, CONTRACT, {"acceptance_tests": [{"name": "test_easier"}]})
+    state = saved_state(root)
+    state["lock"] = gates.fingerprint(gates.disk_reader(root), 1)
+    state.update(change)
+    write(root, STATE, state)
+    return commit(root, "amended")
+
+
+GOOD = {"phase": 1, "approved_by": "Oscar", "reason": "r", "at": "2026-01-01"}
+
+
+@pytest.mark.parametrize("amendments", [
+    None, "x", [{}], ["x"], [GOOD], [{**GOOD, "previous_lock": {"SPEC": "0"}}],
+    [{**GOOD, "phase": 2}], [{**GOOD, "reason": " "}], {"a": 1},
+])
+def test_forged_amendments_do_not_unlock(project, amendments):
+    base = approve_contract(project)
+    with pytest.raises(gates.GateError, match="amend"):
+        gates.check_push(project, base, amended(project, {"amendments": amendments}))
+
+
+def test_amendment_history_is_append_only(project):
+    approve_contract(project)
+    machine(project).amend("Oscar", "first")
+    machine(project).transition("REFINED", "auditor")
+    machine(project).transition("LOCKED", "auditor", approved_by="Oscar")
+    base = commit(project)
+    previous = saved_state(project)["lock"]
+    forged = [{**GOOD, "previous_lock": previous}, {**GOOD, "previous_lock": previous}]
+    with pytest.raises(gates.GateError, match="history"):
+        gates.check_push(project, base, amended(project, {"amendments": forged}))
+
+
+def test_locked_needs_locked_by(project):
+    base = git(project, "rev-parse", "HEAD")
+    head = amended(project, {"current_state": "LOCKED"})
+    with pytest.raises(gates.GateError, match="locked_by"):
+        gates.check_push(project, base, head)
+
+
+def open_phase_two(root, **change):
+    write(root, SPEC.replace("1", "2"), {"scope": {"included": []}})
+    write(root, CONTRACT.replace("1", "2"), {"acceptance_tests": [{"name": "test_two"}]})
+    write(root, STATE, {**saved_state(root), "current_phase": 2, "current_state": "DRAFT",
+                        "lock": None, **change})
+    return commit(root, "phase 2")
+
+
+def test_an_open_phase_cannot_be_abandoned(project):
+    base = approve_contract(project)
+    with pytest.raises(gates.GateError, match="still open"):
+        gates.check_push(project, base, open_phase_two(project))
+
+
+def test_next_phase_opens_after_completed(closed):
+    base = git(closed, "rev-parse", "HEAD")
+    with pytest.raises(gates.GateError, match="mark phases"):
+        gates.check_push(closed, base, open_phase_two(closed, completed_phases=[1, 2]))
+    git(closed, "reset", "-q", "--hard", base)
+    assert "human" in gates.check_push(closed, base, open_phase_two(closed))
+
+
+def finish(root):
+    approve(root, build(root))
+    machine(root).transition("COMPLETED", "auditor")
+    return commit(root, "completed")
+
+
+def test_a_completed_phase_takes_no_more_code(project):
+    first = git(project, "rev-parse", "HEAD")
+    base = finish(project)
+    assert gates.check_push(project, contract_commit(project), base)
+    with pytest.raises(gates.GateError):
+        gates.check_push(project, first, base)
+    write(project, "src/app.py", "x = 1\n\n")
+    write(project, STATE, (project / STATE).read_text() + "touched: true\n")
+    head = approve(project, commit(project, "more code"))
+    with pytest.raises(gates.GateError, match="no approved contract open"):
+        gates.check_push(project, base, head)
+
+
+def test_reopening_a_completed_phase_needs_an_amendment(project):
+    base = finish(project)
+    write(project, STATE, {**saved_state(project), "current_state": "LOCKED"})
+    with pytest.raises(gates.GateError, match="amend"):
+        gates.check_push(project, base, commit(project))
+
+
+@pytest.mark.parametrize("change", [{"lock": None}, {"completed_phases": [1, 2]}])
+def test_completed_cannot_rewrite_the_state(project, change):
+    finish(project)
+    write(project, STATE, {**saved_state(project), **change})
+    with pytest.raises(gates.GateError):
+        gates.check_push(project, contract_commit(project), commit(project))
+
+
+def test_branch_behind_the_protected_branch_is_blocked(project):
+    sha = build(project)
+    head = approve(project, sha)
+    git(project, "checkout", "-q", "-b", "moved", contract_commit(project))
+    write(project, "AGENTS.yaml", {"roles": {}})
+    base = commit(project, "master moved")
+    with pytest.raises(gates.GateError, match="behind"):
+        gates.check_push(project, base, head)
+
+
+def test_merge_that_mixes_verdict_and_code_is_blocked(project):
+    sha = build(project)
+    base = contract_commit(project)
+    branch = git(project, "rev-parse", "--abbrev-ref", "HEAD")
+    git(project, "checkout", "-q", "-b", "side", base)
+    write(project, "docs/x.md", "x\n")
+    commit(project, "side")
+    git(project, "checkout", "-q", branch)
+    git(project, "merge", "-q", "--no-commit", "--no-ff", "side")
+    write(project, "src/app.py", "def add(a, b):\n    return 0\n")
+    write(project, VERDICT, verdict(sha))
+    head = approve(project, commit(project, "evil merge"))
+    with pytest.raises(gates.GateError, match="mixes a verdict with code"):
+        gates.check_push(project, base, head)
+
+
+def test_ordinary_merge_is_accepted(project):
+    build(project)
+    base = contract_commit(project)
+    branch = git(project, "rev-parse", "--abbrev-ref", "HEAD")
+    git(project, "checkout", "-q", "-b", "side", base)
+    write(project, "docs/x.md", "x\n")
+    commit(project, "side")
+    git(project, "checkout", "-q", branch)
+    git(project, "merge", "-q", "--no-ff", "-m", "merge", "side")
+    head = approve(project, git(project, "rev-parse", "HEAD"))
+    assert gates.check_push(project, base, head) == "approved by external auditor"
+
+
+def test_model_registry_comes_from_the_protected_branch(project):
+    agents = yaml.safe_load(Path(__file__).parents[1].joinpath("AGENTS.yaml").read_text())
+    write(project, "AGENTS.yaml", {**agents, "model_families": {"acme": ["roadrunner"]}})
+    head = approve(project, build(project), auditor="roadrunner-1")
+    base = contract_commit(project)
+    assert gates.check_push(project, base, head)
+    git(project, "checkout", "-q", "-b", "other", base + "~1")
+    git(project, "rm", "-q", "--cached", "AGENTS.yaml", "--ignore-unmatch")
+    (project / "AGENTS.yaml").unlink(missing_ok=True)
+    build(project)
+    base = git(project, "log", "--format=%H", "--grep=^contract$", "-1")
+    write(project, "AGENTS.yaml", {"model_families": {"acme": ["roadrunner"]}})
+    head = approve(project, commit(project, "own registry"), auditor="roadrunner-1")
+    with pytest.raises(gates.GateError, match="unknown family"):
+        gates.check_push(project, base, head)
+
+
+@pytest.mark.parametrize("field", ["requirements", "findings"])
+def test_null_evidence_is_no_evidence(project, field):
+    item = {"id": "test_adds", "met": True, "severity": "minor", "evidence": None,
+            "evidence_at": "src/app.py:1"}
+    approve(project, build(project), **{field: [item]})
+    with pytest.raises(gates.GateError, match="evidence"):
+        machine(project).transition("COMPLETED", "auditor")
+
+
+def test_trivial_commit_does_not_reset_the_limit(project):
+    sha = build(project)
+    write(project, STATE, {**saved_state(project), "rejections": ["a", "b"]})
+    reject(project, sha)
+    write(project, "src/app.py", "x = 1\n# trivial\n")
+    write(project, AUDIT, {"verdict": "REJECTED", "commit": commit(project, "trivial")})
+    with pytest.raises(gates.GateError, match="escalate"):
+        machine(project).transition("IMPLEMENTING", "auditor")
+
+
+def test_same_family_rejection_does_not_count(project):
+    sha = build(project)
+    finding = {"severity": "blocker", "evidence": "x", "evidence_at": "src/app.py:1"}
+    write(project, VERDICT, verdict(sha, auditor="opus", result="REJECTED", findings=[finding]))
+    with pytest.raises(gates.GateError, match="nothing rejected"):
+        machine(project).transition("IMPLEMENTING", "auditor")
+
+
+def test_staged_names_that_are_not_ascii(project, monkeypatch):
+    agents = Path(__file__).parents[1].joinpath("AGENTS.yaml").read_text(encoding="utf-8")
+    write(project, "AGENTS.yaml", agents)
+    commit(project)
+    args = ["check-patterns", "--staged", "--repo-root", str(project)]
+    write(project, "sdd/artifacts/PHASE_1_SPEC_ñ.yaml", "a: 1\n")
+    git(project, "add", "-A")
+    monkeypatch.setenv("SDD_ROLE", "implementer")
+    assert CliRunner().invoke(app, args).exit_code == 1
+    git(project, "reset", "-q", "--hard")
+    write(project, "sdd/verdicts/año.yaml", "a: 1\n")
+    git(project, "add", "-A")
+    monkeypatch.setenv("SDD_ROLE", "auditor")
+    assert CliRunner().invoke(app, args).exit_code == 0
+
+
+def test_staged_check_outside_git_blocks(tmp_path, monkeypatch):
+    monkeypatch.setenv("SDD_ROLE", "implementer")
+    args = ["check-patterns", "--staged", "--repo-root", str(tmp_path)]
+    assert CliRunner().invoke(app, args).exit_code == 1
+
+
+def test_whole_phase_with_the_real_audit(project, monkeypatch):
+    """Nothing mocked: `sdd audit` runs pytest and coverage on a small project."""
+    write(project, "sdd/__init__.py", "")
+    write(project, "sdd/calc.py", "def add(a, b):\n    return a - b\n")
+    write(project, "tests/test_calc.py",
+          "from sdd.calc import add\n\n\ndef test_adds():\n    assert add(1, 2) == 3\n")
+    write(project, ".gitignore", "__pycache__/\n.coverage\n.pytest_cache/\n.sdd-metrics/\n")
+    base = approve_contract(project)
+    monkeypatch.chdir(project)
+    machine(project).transition("IMPLEMENTING", "implementer")
+    machine(project).transition("AUDITING", "implementer", executor="sonnet")
+    commit(project, "broken")
+    audit = ["audit", "--role", "auditor"]
+    assert CliRunner().invoke(app, audit + ["--phase", "2"]).exit_code == 1
+    assert CliRunner().invoke(app, audit).exit_code == 1
+    machine(project).transition("IMPLEMENTING", "auditor")
+    # A different length: Python would reuse the bytecode of a same-size, same-second edit.
+    write(project, "sdd/calc.py", "def add(a, b):\n    return a + b  # fixed\n")
+    machine(project).transition("AUDITING", "implementer", executor="sonnet")
+    sha = commit(project, "fixed")
+    result = CliRunner().invoke(app, audit)
+    assert result.exit_code == 0, result.output
+    write(project, VERDICT, verdict(sha))
+    commit(project, "verdict")
+    machine(project).transition("COMPLETED", "auditor")
+    head = commit(project, "completed")
+    assert gates.check_push(project, base, head, {"test_adds"}) == "approved by external auditor"
 
 
 def test_verdict_and_code_in_one_commit_are_blocked(project):
@@ -327,7 +601,8 @@ def test_passed_tests_reads_what_really_ran(tmp_path):
     (tmp_path / "tests" / "deep" / "test_x.py").write_text(
         "import pytest\ndef test_ok(): pass\ndef test_bad(): assert 0\n"
         "@pytest.mark.skip\ndef test_skipped(): pass\n"
-        "@pytest.mark.parametrize('n', [1, 2])\ndef test_mixed(n): assert n == 1\n")
+        "@pytest.mark.parametrize('n', [1, 2])\ndef test_mixed(n): assert n == 1\n"
+        "@pytest.mark.parametrize('n', [1, 2])\ndef test_half(n): n == 1 or pytest.skip()\n")
     report = tmp_path / "r.xml"
     subprocess.run([sys.executable, "-m", "pytest", "-q", f"--junitxml={report}", "tests"],
                    cwd=tmp_path, capture_output=True)

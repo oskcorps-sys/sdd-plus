@@ -11,6 +11,9 @@ All notable changes to SDD+ are documented here.
 - `sdd gate` compares with the contract already on the protected branch: contract first, code later.
 - Acceptance tests must run and pass; a contract needs at least one that is not a criterion.
 - AUDITING -> IMPLEMENTING needs a REJECTED audit or verdict; the third external rejection escalates.
+- A COMPLETED phase accepts no more code; an open phase cannot be abandoned; amendments are append-only.
+- Light review only when the last phase is COMPLETED. Paths without a final `/` match one exact file.
+- `sdd audit --phase N` must be the current phase. Staged checks fail if git cannot list the files.
 - This repo's `AGENTS.yaml` uses `strict_allowlist`; the pre-commit hook blocks without a role.
 
 ### Added

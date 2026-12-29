@@ -17,7 +17,9 @@ concurrency:
 
 jobs:
   sdd-tests:
-    # The only job that runs code from the pull request. It has a read-only token and no secrets.
+    # The only job that runs code from the pull request: read-only token, no secrets, no caches
+    # (this trigger shares the cache of the base branch, so never add one here).
+    # That code can still forge its own report; finding that is the auditor's job.
     runs-on: ubuntu-latest
     steps:
       - name: Refuse forks
@@ -31,27 +33,37 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -e ".[dev]" build hatchling
-      - run: pytest tests/ --cov=sdd --cov-fail-under=85 --junitxml=sdd-junit.xml
+      # Options are given here so the pull request cannot relax them in pyproject.toml.
+      - run: |
+          : > "$RUNNER_TEMP/coveragerc"
+          pytest tests/ -o addopts="" -p no:cacheprovider --cov=sdd --cov-config="$RUNNER_TEMP/coveragerc" \
+            --cov-fail-under=85 --junitxml="$RUNNER_TEMP/sdd-junit.xml"
       - uses: actions/upload-artifact@v4
         with:
           name: sdd-junit
-          path: sdd-junit.xml
+          path: ${{ runner.temp }}/sdd-junit.xml
 
   sdd-gate:
     # Trusted code only: the pull request is read as data, never checked out or run.
     needs: sdd-tests
     runs-on: ubuntu-latest
+    outputs:
+      base: ${{ steps.base.outputs.sha }}
     env:
-      BASE: ${{ github.event.pull_request.base.sha }}
       HEAD: ${{ github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          # The branch itself: base.sha in the event can be older than its current tip.
+          ref: ${{ github.event.pull_request.base.ref }}
           fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+      - id: base
+        run: |
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "BASE=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
       - run: pip install .
       - run: git fetch origin "$HEAD"
       - uses: actions/download-artifact@v4
@@ -65,8 +77,11 @@ jobs:
             echo "## Before you approve"
             echo '```'
             cat gate.txt
-            git diff --stat "$BASE" "$HEAD" -- sdd/artifacts sdd/verdicts AGENTS.yaml .github
+            git diff --stat=120 "$BASE" "$HEAD"
             echo '```'
+            if ! git diff --quiet "$BASE" "$HEAD" -- .github; then
+              echo "**WARNING: this changes GitHub workflows. A workflow can fake these checks. Read it first.**"
+            fi
             echo "Check that the verdict in the pull request is the one your auditor gave you."
           } >> "$GITHUB_STEP_SUMMARY"
         shell: bash
@@ -77,4 +92,9 @@ jobs:
     runs-on: ubuntu-latest
     environment: sdd-human-approval
     steps:
-      - run: echo "Approved by a human on GitHub"
+      - name: The protected branch must not have moved while waiting
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: repos/${{ github.repository }}/git/ref/heads/${{ github.event.pull_request.base.ref }}
+          BASE: ${{ needs.sdd-gate.outputs.base }}
+        run: test "$(gh api "$REF" --jq .object.sha)" = "$BASE"

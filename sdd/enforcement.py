@@ -181,25 +181,23 @@ def check_files(
 
 
 def get_staged_files(repo_root: Path | None = None) -> list[str]:
-    """Return the list of staged files via ``git diff --cached --name-only``.
-
-    Returns an empty list if git is unavailable or the path is not a repo.
-    """
+    """Return the staged files. Raises ValueError if git cannot tell: never "nothing staged"."""
     root = repo_root if repo_root is not None else Path.cwd()
     try:
+        # -z keeps names intact; without it git quotes anything that is not ASCII.
+        # --no-renames lists the old path of a moved file too.
         result = subprocess.run(
-            ["git", "diff", "--cached", "--name-only"],
+            ["git", "diff", "--cached", "--name-only", "--no-renames", "-z"],
             cwd=str(root),
             capture_output=True,
             text=True,
             encoding="utf-8",
         )
-        if result.returncode != 0:
-            return []
-        return [line for line in result.stdout.splitlines() if line.strip()]
-    except FileNotFoundError:
-        # git not on PATH
-        return []
+    except FileNotFoundError as exc:
+        raise ValueError("git is not available") from exc
+    if result.returncode != 0:
+        raise ValueError(f"git cannot list the staged files: {result.stderr.strip()}")
+    return [name for name in result.stdout.split("\0") if name]
 
 
 # ---------------------------------------------------------------------------

@@ -96,7 +96,11 @@ def check_patterns(
         typer.echo("INFO: No role set - enforcement is a no-op (advisory mode).")
         raise typer.Exit(code=0)
 
-    target_files = _resolve_target_files(staged, files, root)
+    try:
+        target_files = _resolve_target_files(staged, files, root)
+    except ValueError as exc:
+        typer.echo(f"BLOCKED: {exc}", err=True)
+        raise typer.Exit(code=1)
     if target_files is None:
         typer.echo("INFO: No files specified and --staged not set.  Nothing to check.")
         raise typer.Exit(code=0)

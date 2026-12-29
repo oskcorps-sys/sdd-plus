@@ -246,9 +246,12 @@ def audit(
     try:
         machine = StateMachine()
         state = machine.get_state()
-        audit_phase = phase or state["current_phase"]
+        audit_phase = state["current_phase"]
     except FileNotFoundError as e:
         typer.echo(f"Error: {e}", err=True)
+        raise typer.Exit(1)
+    if phase is not None and phase != audit_phase:
+        typer.echo(f"Error: phase {phase} is not the current one ({audit_phase})", err=True)
         raise typer.Exit(1)
 
     findings: list[dict] = []
