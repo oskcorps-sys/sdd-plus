@@ -10,12 +10,12 @@ from unittest.mock import MagicMock, patch
 from typer.testing import CliRunner
 
 from sdd.cli.main import app
-from tests.conftest import seed_artifacts
+from tests.conftest import fake_junit, lock, seed_artifacts
 
 runner = CliRunner()
 
 
-def _create_state_file(path, state="DRAFT", phase=1):
+def _create_state_file(path, state="AUDITING", phase=1):
     seed_artifacts(Path(path).parents[2], phase)
     data = {
         "phase": phase,
@@ -29,6 +29,13 @@ def _create_state_file(path, state="DRAFT", phase=1):
         yaml.dump(data, f, default_flow_style=False, sort_keys=False)
 
 
+def invoke_locked(args):
+    """Run the audit as AUDITING really is: with the current contract locked."""
+    phase = int(args[args.index("--phase") + 1]) if "--phase" in args else 1
+    lock(Path("sdd/artifacts/STATE_SNAPSHOT.yaml"), phase)
+    return runner.invoke(app, args)
+
+
 class TestAuditCommand:
 
     def test_audit_requires_auditor_role(self):
@@ -39,7 +46,7 @@ class TestAuditCommand:
     def test_audit_command_passes(self, monkeypatch, tmp_path):
         """acceptance: test_audit_command_passes"""
         state_path = str(tmp_path / "sdd" / "artifacts" / "STATE_SNAPSHOT.yaml")
-        _create_state_file(state_path, state="DRAFT", phase=1)
+        _create_state_file(state_path, state="AUDITING", phase=1)
         monkeypatch.setattr("sdd.state_machine.machine.StateMachine.STATE_FILE", state_path)
         monkeypatch.chdir(tmp_path)
 
@@ -51,6 +58,7 @@ class TestAuditCommand:
         cov_data = {"totals": {"percent_covered": 92.5}}
 
         def mock_subprocess_run(cmd, **kwargs):
+            fake_junit(cmd)
             for arg in cmd:
                 if arg.startswith("--cov-report=json:"):
                     cov_path = arg.split(":", 1)[1]
@@ -60,7 +68,7 @@ class TestAuditCommand:
 
         monkeypatch.setattr("subprocess.run", mock_subprocess_run)
 
-        result = runner.invoke(app, ["audit", "--role", "auditor", "--phase", "1"])
+        result = invoke_locked(["audit", "--role", "auditor", "--phase", "1"])
         assert result.exit_code == 0
         assert "APPROVED" in result.output
 
@@ -73,7 +81,7 @@ class TestAuditCommand:
     def test_audit_command_fails(self, monkeypatch, tmp_path):
         """acceptance: test_audit_command_fails"""
         state_path = str(tmp_path / "sdd" / "artifacts" / "STATE_SNAPSHOT.yaml")
-        _create_state_file(state_path, state="DRAFT", phase=1)
+        _create_state_file(state_path, state="AUDITING", phase=1)
         monkeypatch.setattr("sdd.state_machine.machine.StateMachine.STATE_FILE", state_path)
         monkeypatch.chdir(tmp_path)
 
@@ -84,7 +92,7 @@ class TestAuditCommand:
 
         monkeypatch.setattr("subprocess.run", lambda cmd, **kw: mock_result)
 
-        result = runner.invoke(app, ["audit", "--role", "auditor", "--phase", "1"])
+        result = invoke_locked(["audit", "--role", "auditor", "--phase", "1"])
         assert result.exit_code != 0
 
         audit_file = tmp_path / "sdd" / "artifacts" / "PHASE_1_AUDIT.yaml"
@@ -103,7 +111,7 @@ class TestAuditCommand:
 
     def test_audit_auto_approve(self, monkeypatch, tmp_path):
         state_path = str(tmp_path / "sdd" / "artifacts" / "STATE_SNAPSHOT.yaml")
-        _create_state_file(state_path, state="DRAFT", phase=1)
+        _create_state_file(state_path, state="AUDITING", phase=1)
         monkeypatch.setattr("sdd.state_machine.machine.StateMachine.STATE_FILE", state_path)
         monkeypatch.chdir(tmp_path)
 
@@ -113,6 +121,7 @@ class TestAuditCommand:
         cov_data = {"totals": {"percent_covered": 90.0}}
 
         def mock_run(cmd, **kwargs):
+            fake_junit(cmd)
             for arg in cmd:
                 if arg.startswith("--cov-report=json:"):
                     with open(arg.split(":", 1)[1], "w") as f:
@@ -121,7 +130,7 @@ class TestAuditCommand:
 
         monkeypatch.setattr("subprocess.run", mock_run)
 
-        result = runner.invoke(app, [
+        result = invoke_locked([
             "audit", "--role", "auditor", "--phase", "1", "--auto-approve",
         ])
         assert result.exit_code == 0
@@ -133,7 +142,7 @@ class TestAuditCommand:
 
     def test_audit_spec_conformance_missing_files(self, monkeypatch, tmp_path):
         state_path = str(tmp_path / "sdd" / "artifacts" / "STATE_SNAPSHOT.yaml")
-        _create_state_file(state_path, state="DRAFT", phase=1)
+        _create_state_file(state_path, state="AUDITING", phase=1)
         monkeypatch.setattr("sdd.state_machine.machine.StateMachine.STATE_FILE", state_path)
         monkeypatch.chdir(tmp_path)
 
@@ -149,6 +158,7 @@ class TestAuditCommand:
         cov_data = {"totals": {"percent_covered": 90.0}}
 
         def mock_run(cmd, **kwargs):
+            fake_junit(cmd)
             for arg in cmd:
                 if arg.startswith("--cov-report=json:"):
                     with open(arg.split(":", 1)[1], "w") as f:
@@ -157,7 +167,7 @@ class TestAuditCommand:
 
         monkeypatch.setattr("subprocess.run", mock_run)
 
-        result = runner.invoke(app, ["audit", "--role", "auditor", "--phase", "1"])
+        result = invoke_locked(["audit", "--role", "auditor", "--phase", "1"])
         assert result.exit_code != 0
 
         audit_file = tmp_path / "sdd" / "artifacts" / "PHASE_1_AUDIT.yaml"
@@ -168,7 +178,7 @@ class TestAuditCommand:
 
     def test_audit_rejects_missing_spec_deliverables(self, monkeypatch, tmp_path):
         state_path = str(tmp_path / "sdd" / "artifacts" / "STATE_SNAPSHOT.yaml")
-        _create_state_file(state_path, state="DRAFT", phase=1)
+        _create_state_file(state_path, state="AUDITING", phase=1)
         monkeypatch.setattr("sdd.state_machine.machine.StateMachine.STATE_FILE", state_path)
         monkeypatch.chdir(tmp_path)
 
@@ -184,6 +194,7 @@ class TestAuditCommand:
         cov_data = {"totals": {"percent_covered": 90.0}}
 
         def mock_run(cmd, **kwargs):
+            fake_junit(cmd)
             for arg in cmd:
                 if arg.startswith("--cov-report=json:"):
                     with open(arg.split(":", 1)[1], "w", encoding="utf-8") as f:
@@ -192,7 +203,7 @@ class TestAuditCommand:
 
         monkeypatch.setattr("subprocess.run", mock_run)
 
-        result = runner.invoke(app, ["audit", "--role", "auditor", "--phase", "1"])
+        result = invoke_locked(["audit", "--role", "auditor", "--phase", "1"])
         assert result.exit_code != 0
 
         audit_file = tmp_path / "sdd" / "artifacts" / "PHASE_1_AUDIT.yaml"
@@ -206,7 +217,7 @@ class TestAuditCommand:
 
     def test_audit_contract_conformance_missing_tests(self, monkeypatch, tmp_path):
         state_path = str(tmp_path / "sdd" / "artifacts" / "STATE_SNAPSHOT.yaml")
-        _create_state_file(state_path, state="DRAFT", phase=1)
+        _create_state_file(state_path, state="AUDITING", phase=1)
         monkeypatch.setattr("sdd.state_machine.machine.StateMachine.STATE_FILE", state_path)
         monkeypatch.chdir(tmp_path)
 
@@ -221,7 +232,7 @@ class TestAuditCommand:
             yaml.dump(contract_data, f)
 
         tests_dir = tmp_path / "tests"
-        tests_dir.mkdir()
+        tests_dir.mkdir(exist_ok=True)
         (tests_dir / "test_example.py").write_text(
             "def test_something_real():\n    pass\n", encoding="utf-8"
         )
@@ -231,6 +242,7 @@ class TestAuditCommand:
         cov_data = {"totals": {"percent_covered": 90.0}}
 
         def mock_run(cmd, **kwargs):
+            fake_junit(cmd)
             for arg in cmd:
                 if arg.startswith("--cov-report=json:"):
                     with open(arg.split(":", 1)[1], "w") as f:
@@ -239,7 +251,7 @@ class TestAuditCommand:
 
         monkeypatch.setattr("subprocess.run", mock_run)
 
-        result = runner.invoke(app, ["audit", "--role", "auditor", "--phase", "1"])
+        result = invoke_locked(["audit", "--role", "auditor", "--phase", "1"])
         assert result.exit_code != 0
 
         audit_file = tmp_path / "sdd" / "artifacts" / "PHASE_1_AUDIT.yaml"
@@ -250,7 +262,7 @@ class TestAuditCommand:
 
     def test_audit_rejects_missing_contract_acceptance_tests(self, monkeypatch, tmp_path):
         state_path = str(tmp_path / "sdd" / "artifacts" / "STATE_SNAPSHOT.yaml")
-        _create_state_file(state_path, state="DRAFT", phase=1)
+        _create_state_file(state_path, state="AUDITING", phase=1)
         monkeypatch.setattr("sdd.state_machine.machine.StateMachine.STATE_FILE", state_path)
         monkeypatch.chdir(tmp_path)
 
@@ -268,6 +280,7 @@ class TestAuditCommand:
         cov_data = {"totals": {"percent_covered": 90.0}}
 
         def mock_run(cmd, **kwargs):
+            fake_junit(cmd)
             for arg in cmd:
                 if arg.startswith("--cov-report=json:"):
                     with open(arg.split(":", 1)[1], "w", encoding="utf-8") as f:
@@ -276,7 +289,7 @@ class TestAuditCommand:
 
         monkeypatch.setattr("subprocess.run", mock_run)
 
-        result = runner.invoke(app, ["audit", "--role", "auditor", "--phase", "1"])
+        result = invoke_locked(["audit", "--role", "auditor", "--phase", "1"])
         assert result.exit_code != 0
 
         audit_file = tmp_path / "sdd" / "artifacts" / "PHASE_1_AUDIT.yaml"
@@ -290,7 +303,7 @@ class TestAuditCommand:
 
     def test_audit_approval_requires_all_gates(self, monkeypatch, tmp_path):
         state_path = str(tmp_path / "sdd" / "artifacts" / "STATE_SNAPSHOT.yaml")
-        _create_state_file(state_path, state="DRAFT", phase=1)
+        _create_state_file(state_path, state="AUDITING", phase=1)
         monkeypatch.setattr("sdd.state_machine.machine.StateMachine.STATE_FILE", state_path)
         monkeypatch.chdir(tmp_path)
 
@@ -307,7 +320,7 @@ class TestAuditCommand:
             yaml.dump({"acceptance_tests": [{"name": "test_feature_acceptance"}]}, f)
 
         tests_dir = tmp_path / "tests"
-        tests_dir.mkdir()
+        tests_dir.mkdir(exist_ok=True)
         (tests_dir / "test_feature.py").write_text(
             "def test_feature_acceptance():\n    pass\n",
             encoding="utf-8",
@@ -318,6 +331,7 @@ class TestAuditCommand:
         cov_data = {"totals": {"percent_covered": 90.0}}
 
         def mock_run(cmd, **kwargs):
+            fake_junit(cmd)
             for arg in cmd:
                 if arg.startswith("--cov-report=json:"):
                     with open(arg.split(":", 1)[1], "w", encoding="utf-8") as f:
@@ -326,7 +340,7 @@ class TestAuditCommand:
 
         monkeypatch.setattr("subprocess.run", mock_run)
 
-        result = runner.invoke(app, ["audit", "--role", "auditor", "--phase", "1"])
+        result = invoke_locked(["audit", "--role", "auditor", "--phase", "1"])
         assert result.exit_code == 0
 
         audit_file = tmp_path / "sdd" / "artifacts" / "PHASE_1_AUDIT.yaml"
@@ -341,7 +355,7 @@ class TestAuditCommand:
     def test_audit_skips_criterion_kind_acceptance_tests(self, monkeypatch, tmp_path):
         """acceptance_tests entries with kind: criterion should not be flagged as missing functions."""
         state_path = str(tmp_path / "sdd" / "artifacts" / "STATE_SNAPSHOT.yaml")
-        _create_state_file(state_path, state="DRAFT", phase=1)
+        _create_state_file(state_path, state="AUDITING", phase=1)
         monkeypatch.setattr("sdd.state_machine.machine.StateMachine.STATE_FILE", state_path)
         monkeypatch.chdir(tmp_path)
 
@@ -356,7 +370,7 @@ class TestAuditCommand:
             yaml.dump(contract_data, f)
 
         tests_dir = tmp_path / "tests"
-        tests_dir.mkdir()
+        tests_dir.mkdir(exist_ok=True)
         (tests_dir / "test_example.py").write_text(
             "def test_real_function():\n    pass\n", encoding="utf-8"
         )
@@ -366,6 +380,7 @@ class TestAuditCommand:
         cov_data = {"totals": {"percent_covered": 90.0}}
 
         def mock_run(cmd, **kwargs):
+            fake_junit(cmd)
             for arg in cmd:
                 if arg.startswith("--cov-report=json:"):
                     with open(arg.split(":", 1)[1], "w") as f:
@@ -374,7 +389,7 @@ class TestAuditCommand:
 
         monkeypatch.setattr("subprocess.run", mock_run)
 
-        result = runner.invoke(app, ["audit", "--role", "auditor", "--phase", "1"])
+        result = invoke_locked(["audit", "--role", "auditor", "--phase", "1"])
         assert result.exit_code == 0
 
         audit_file = tmp_path / "sdd" / "artifacts" / "PHASE_1_AUDIT.yaml"
@@ -386,7 +401,7 @@ class TestAuditCommand:
     def test_audit_unicode_round_trip_in_spec(self, monkeypatch, tmp_path):
         """SPEC.yaml with em-dash separator should be parsed correctly when files exist."""
         state_path = str(tmp_path / "sdd" / "artifacts" / "STATE_SNAPSHOT.yaml")
-        _create_state_file(state_path, state="DRAFT", phase=1)
+        _create_state_file(state_path, state="AUDITING", phase=1)
         monkeypatch.setattr("sdd.state_machine.machine.StateMachine.STATE_FILE", state_path)
         monkeypatch.chdir(tmp_path)
 
@@ -404,6 +419,7 @@ class TestAuditCommand:
         cov_data = {"totals": {"percent_covered": 90.0}}
 
         def mock_run(cmd, **kwargs):
+            fake_junit(cmd)
             for arg in cmd:
                 if arg.startswith("--cov-report=json:"):
                     with open(arg.split(":", 1)[1], "w") as f:
@@ -412,7 +428,7 @@ class TestAuditCommand:
 
         monkeypatch.setattr("subprocess.run", mock_run)
 
-        result = runner.invoke(app, ["audit", "--role", "auditor", "--phase", "1"])
+        result = invoke_locked(["audit", "--role", "auditor", "--phase", "1"])
         assert result.exit_code == 0
 
         audit_file = tmp_path / "sdd" / "artifacts" / "PHASE_1_AUDIT.yaml"
@@ -423,7 +439,7 @@ class TestAuditCommand:
 
     def test_audit_low_coverage_rejected(self, monkeypatch, tmp_path):  # noqa: D102
         state_path = str(tmp_path / "sdd" / "artifacts" / "STATE_SNAPSHOT.yaml")
-        _create_state_file(state_path, state="DRAFT", phase=1)
+        _create_state_file(state_path, state="AUDITING", phase=1)
         monkeypatch.setattr("sdd.state_machine.machine.StateMachine.STATE_FILE", state_path)
         monkeypatch.chdir(tmp_path)
 
@@ -432,6 +448,7 @@ class TestAuditCommand:
         cov_data = {"totals": {"percent_covered": 50.0}}
 
         def mock_run(cmd, **kwargs):
+            fake_junit(cmd)
             for arg in cmd:
                 if arg.startswith("--cov-report=json:"):
                     with open(arg.split(":", 1)[1], "w") as f:
@@ -440,7 +457,7 @@ class TestAuditCommand:
 
         monkeypatch.setattr("subprocess.run", mock_run)
 
-        result = runner.invoke(app, ["audit", "--role", "auditor", "--phase", "1"])
+        result = invoke_locked(["audit", "--role", "auditor", "--phase", "1"])
         assert result.exit_code != 0
 
         audit_file = tmp_path / "sdd" / "artifacts" / "PHASE_1_AUDIT.yaml"
@@ -463,13 +480,14 @@ def test_audit_git_flag_commits(monkeypatch, tmp_path):
     """sdd audit --git stages and commits AUDIT.yaml when verdict is APPROVED."""
     _init_git_repo(tmp_path)
     state_path = str(tmp_path / "sdd" / "artifacts" / "STATE_SNAPSHOT.yaml")
-    _create_state_file(state_path, state="DRAFT", phase=1)
+    _create_state_file(state_path, state="AUDITING", phase=1)
     monkeypatch.setattr("sdd.state_machine.machine.StateMachine.STATE_FILE", state_path)
     monkeypatch.chdir(tmp_path)
 
     cov_data = {"totals": {"percent_covered": 92.0}}
 
     def mock_run_pytest(cmd, **kwargs):
+        fake_junit(cmd)
         # Only intercept pytest calls; pass git calls through
         if any("pytest" in str(a) for a in cmd):
             mock = MagicMock()
@@ -496,8 +514,7 @@ def test_audit_git_flag_commits(monkeypatch, tmp_path):
     monkeypatch.setattr("sdd.git_integration.stage_and_commit", mock_stage_and_commit)
     monkeypatch.setattr("sdd.git_integration.is_git_repo", lambda *a, **kw: True)
 
-    result = runner.invoke(
-        app,
+    result = invoke_locked(
         ["audit", "--role", "auditor", "--phase", "1", "--auto-approve", "--git"],
     )
     assert result.exit_code == 0, result.output
@@ -613,6 +630,7 @@ class TestAuditGithubFlag:
     def _mock_approved_run(self, cov_pct: float):
         """Return a mock subprocess.run that simulates passing pytest."""
         def mock_run(cmd, **kwargs):
+            fake_junit(cmd)
             m = MagicMock()
             m.returncode = 0
             m.stdout = ""
@@ -626,7 +644,7 @@ class TestAuditGithubFlag:
 
     def test_github_flag_creates_pr_on_approved(self, monkeypatch, tmp_path):
         state_path = str(tmp_path / "sdd" / "artifacts" / "STATE_SNAPSHOT.yaml")
-        _create_state_file(state_path, state="DRAFT", phase=8)
+        _create_state_file(state_path, state="AUDITING", phase=8)
         monkeypatch.setattr("sdd.state_machine.machine.StateMachine.STATE_FILE", state_path)
         monkeypatch.chdir(tmp_path)
 
@@ -639,6 +657,7 @@ class TestAuditGithubFlag:
         gh_calls = []
 
         def mock_run(cmd, **kwargs):
+            fake_junit(cmd)
             if "gh" in cmd:
                 gh_calls.append(cmd)
                 m = MagicMock()
@@ -650,7 +669,7 @@ class TestAuditGithubFlag:
 
         monkeypatch.setattr("subprocess.run", mock_run)
 
-        result = runner.invoke(app, ["audit", "--role", "auditor", "--phase", "8", "--github"])
+        result = invoke_locked(["audit", "--role", "auditor", "--phase", "8", "--github"])
         assert result.exit_code == 0
         assert "APPROVED" in result.output
         assert any("gh" in str(c) for c in gh_calls), "gh should have been called"
@@ -658,7 +677,7 @@ class TestAuditGithubFlag:
 
     def test_github_flag_skipped_when_no_config(self, monkeypatch, tmp_path):
         state_path = str(tmp_path / "sdd" / "artifacts" / "STATE_SNAPSHOT.yaml")
-        _create_state_file(state_path, state="DRAFT", phase=8)
+        _create_state_file(state_path, state="AUDITING", phase=8)
         monkeypatch.setattr("sdd.state_machine.machine.StateMachine.STATE_FILE", state_path)
         monkeypatch.chdir(tmp_path)
         # No AGENTS.yaml — no github_integration config
@@ -666,19 +685,20 @@ class TestAuditGithubFlag:
         gh_calls = []
 
         def mock_run(cmd, **kwargs):
+            fake_junit(cmd)
             if "gh" in cmd:
                 gh_calls.append(cmd)
             return self._mock_approved_run(91.0)(cmd, **kwargs)
 
         monkeypatch.setattr("subprocess.run", mock_run)
 
-        result = runner.invoke(app, ["audit", "--role", "auditor", "--phase", "8", "--github"])
+        result = invoke_locked(["audit", "--role", "auditor", "--phase", "8", "--github"])
         assert result.exit_code == 0
         assert not gh_calls, "gh should NOT have been called without config"
 
     def test_github_flag_skipped_on_rejected(self, monkeypatch, tmp_path):
         state_path = str(tmp_path / "sdd" / "artifacts" / "STATE_SNAPSHOT.yaml")
-        _create_state_file(state_path, state="DRAFT", phase=8)
+        _create_state_file(state_path, state="AUDITING", phase=8)
         monkeypatch.setattr("sdd.state_machine.machine.StateMachine.STATE_FILE", state_path)
         monkeypatch.chdir(tmp_path)
 
@@ -690,6 +710,7 @@ class TestAuditGithubFlag:
         gh_calls = []
 
         def mock_run(cmd, **kwargs):
+            fake_junit(cmd)
             if "gh" in cmd:
                 gh_calls.append(cmd)
             m = MagicMock()
@@ -700,6 +721,6 @@ class TestAuditGithubFlag:
 
         monkeypatch.setattr("subprocess.run", mock_run)
 
-        result = runner.invoke(app, ["audit", "--role", "auditor", "--phase", "8", "--github"])
+        result = invoke_locked(["audit", "--role", "auditor", "--phase", "8", "--github"])
         assert result.exit_code != 0
         assert not gh_calls, "gh should NOT be called on REJECTED audit"

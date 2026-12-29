@@ -5,7 +5,7 @@ from datetime import datetime, UTC, timedelta
 from pathlib import Path
 
 import pytest
-from tests.conftest import seed_lock
+from tests.conftest import fake_junit, seed_lock
 from typer.testing import CliRunner
 
 from sdd.cli.main import app
@@ -168,6 +168,7 @@ class TestAuditCommandEmitsTelemetry:
         mock_result.stderr = ""
 
         def mock_run(cmd, **kwargs):
+            fake_junit(cmd)
             for arg in cmd:
                 if arg.startswith("--cov-report=json:"):
                     with open(arg.split(":", 1)[1], "w", encoding="utf-8") as f:
@@ -260,6 +261,7 @@ def test_audit_command_emits_event(tmp_path, monkeypatch):
     mock_result.stdout = mock_result.stderr = ""
 
     def mock_run(cmd, **kwargs):
+        fake_junit(cmd)
         for arg in cmd:
             if arg.startswith("--cov-report=json:"):
                 with open(arg.split(":", 1)[1], "w", encoding="utf-8") as f:

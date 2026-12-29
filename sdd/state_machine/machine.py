@@ -107,7 +107,10 @@ class StateMachine:
         if to_state == "AUDITING":
             self._state.implementer = executor
         if from_state == "AUDITING" and to_state == "IMPLEMENTING":
-            self._state.rounds = getattr(self._state, "rounds", 0) + 1
+            rejected = gates.rejected_commit(root, gates.disk_reader(root), snapshot)
+            counted = list(getattr(self._state, "rejections", None) or [])
+            if rejected and rejected not in counted:
+                self._state.rejections = counted + [rejected]
         self._state.current_state = to_state
         self._state.last_updated = datetime.now(UTC)
 
@@ -149,7 +152,7 @@ class StateMachine:
     def _clear_lock(self) -> None:
         self._state.lock = None
         self._state.implementer = None
-        self._state.rounds = 0
+        self._state.rejections = []
 
     def amend(self, approved_by: str, reason: str) -> None:
         """Human-approved contract change: unlock, record it, restart."""

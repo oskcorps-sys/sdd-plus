@@ -12,17 +12,19 @@ import re
 import subprocess
 from pathlib import Path
 from typing import Callable, Optional
+from xml.etree import ElementTree  # nosec B405
 
 import yaml
 
 MAX_ROUNDS = 3
 SEVERITIES = ("blocker", "major", "minor")
 PROTECTED_BRANCHES = ("refs/heads/main", "refs/heads/master")
-# A light review can never cover these.
-PROTECTED_PATHS = (
-    "sdd/artifacts/", "sdd/state_machine/", "sdd/schemas/", "sdd/gates.py",
-    "sdd/enforcement.py", "sdd/cli/", "sdd/prompts/", ".github/", "AGENTS.yaml",
-)
+STATE_PATH = "sdd/artifacts/STATE_SNAPSHOT.yaml"
+OPEN_STATES = ("LOCKED", "IMPLEMENTING", "AUDITING")
+# A light review covers only these, unless AGENTS.yaml sets light_review.paths.
+LIGHT_PATHS = ("src/", "tests/", "docs/", "README.md", "CHANGELOG.md")
+# ...and never these, whatever AGENTS.yaml says.
+LIGHT_NEVER = ("sdd/", ".github/", "AGENTS.yaml", "pyproject.toml", "docs/GATES.md")
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 MODEL_FAMILIES = {
@@ -34,6 +36,9 @@ MODEL_FAMILIES = {
     "deepseek": ("deepseek",),
     "alibaba": ("qwen",),
     "minimax": ("minimax",),
+    "xai": ("grok", "xai"),
+    "moonshot": ("kimi",),
+    "zhipu": ("glm",),
     "human": ("human",),
 }
 
@@ -44,11 +49,25 @@ class GateError(ValueError):
     """A hard gate refused the action."""
 
 
-def model_family(name: Optional[str]) -> Optional[str]:
-    """Family of a model name, or None if unknown or ambiguous."""
+def model_family(name: Optional[str], extra: Optional[dict] = None) -> Optional[str]:
+    """Family of a model name, or None if unknown or ambiguous.
+
+    `extra` adds families; it cannot move a built-in name to another family.
+    """
     tokens = [t for t in re.split(r"[^a-z]+", (name or "").lower()) if t]
     found = {f for f, keys in MODEL_FAMILIES.items() for t in tokens if t in keys}
+    for family, keys in (extra or {}).items():
+        if any(t in [str(k).lower() for k in keys or []] for t in tokens):
+            found.add(str(family).lower())
     return found.pop() if len(found) == 1 else None
+
+
+def extra_families(read: "Reader") -> dict:
+    """`model_families` in AGENTS.yaml: a new vendor needs no code change."""
+    extra = (_load(read, "AGENTS.yaml") or {}).get("model_families")
+    if not isinstance(extra, dict):
+        return {}
+    return {k: v for k, v in extra.items() if isinstance(v, list)}
 
 
 def disk_reader(root: Path) -> Reader:
@@ -66,6 +85,9 @@ def _git(root: Path, *args: str) -> Optional[str]:
 
 
 def commit_reader(root: Path, sha: str) -> Reader:
+    # A SHA comes from a file an agent wrote: never let it be read as a git option.
+    if not sha or sha.startswith("-"):
+        return lambda path: None
     return lambda path: _git(root, "show", f"{sha}:{path}")
 
 
@@ -112,20 +134,63 @@ def check_lock(read: Reader, state: dict) -> None:
 
 
 def acceptance_names(read: Reader, phase: int) -> list[str]:
+    """Every acceptance name, criteria included. Raises GateError on a bad contract."""
     contract = _load(read, artifact_path(phase, "CONTRACT")) or {}
-    tests = contract.get("acceptance_tests") or []
-    return [t["name"] for t in tests if isinstance(t, dict) and t.get("name")]
+    functional, criteria = split_acceptance(contract)
+    return functional + criteria
 
 
-def verdict_errors(data: Optional[dict], read: Reader, required: list[str]) -> list[str]:
+def split_acceptance(contract: dict) -> tuple[list[str], list[str]]:
+    """(tests that must run, declared criteria). Raises GateError if any entry is unusable."""
+    entries = contract.get("acceptance_tests")
+    if not isinstance(entries, list) or not entries:
+        raise GateError("CONTRACT has no acceptance_tests")
+    functional: list[str] = []
+    criteria: list[str] = []
+    for number, entry in enumerate(entries, 1):
+        name = entry.get("name") if isinstance(entry, dict) else None
+        if not isinstance(name, str) or not name.strip():
+            raise GateError(f"acceptance_tests entry {number} has no name")
+        if name in functional + criteria:
+            raise GateError(f"acceptance test {name} is listed twice")
+        (criteria if entry.get("kind") == "criterion" else functional).append(name)
+    if not functional:
+        raise GateError("CONTRACT needs at least one acceptance test that runs")
+    return functional, criteria
+
+
+def passed_tests(junit: Path) -> set[str]:
+    """Names of tests that ran and passed, from a pytest JUnit report."""
+    text = junit.read_text(encoding="utf-8") if junit.is_file() else ""
+    if not text or "<!DOCTYPE" in text or "<!ENTITY" in text:
+        return set()
+    try:
+        # DTDs were refused above, so entity expansion is not possible.
+        cases = ElementTree.fromstring(text).iter("testcase")  # nosec B314
+    except ElementTree.ParseError:
+        return set()
+    passed, failed = set(), set()
+    for case in cases:
+        name = case.get("name", "").split("[")[0]
+        kinds = {child.tag for child in case}
+        if kinds & {"failure", "error"}:
+            failed.add(name)
+        elif "skipped" not in kinds:
+            passed.add(name)
+    return passed - failed
+
+
+def verdict_errors(data: Optional[dict], read: Reader, required: list[str],
+                   extra: Optional[dict] = None) -> list[str]:
     """Why this verdict file cannot be trusted. Empty list means well formed."""
     if data is None:
         return ["verdict file is missing or not a YAML mapping"]
     errors = []
     if not re.fullmatch(r"[0-9a-f]{40}", str(data.get("commit", ""))):
         errors.append("commit must be a full 40-character SHA")
-    if model_family(data.get("auditor_model")) is None:
-        errors.append("auditor_model is missing or of unknown family")
+    if model_family(data.get("auditor_model"), extra) is None:
+        errors.append("auditor_model is missing or of unknown family "
+                      "(register it under model_families in AGENTS.yaml)")
     if data.get("verdict") not in ("APPROVED", "REJECTED"):
         errors.append("verdict must be APPROVED or REJECTED")
     findings = data.get("findings")
@@ -166,42 +231,88 @@ def verdict_errors(data: Optional[dict], read: Reader, required: list[str]) -> l
 
 
 def _changed(root: Path, base: str, head: str) -> Optional[list[str]]:
-    out = _git(root, "diff", "--name-only", "--no-renames", base, head)
-    return None if out is None else out.split()
+    out = _git(root, "diff", "--name-only", "--no-renames", "-z", base, head)
+    return None if out is None else [f for f in out.split("\0") if f]
+
+
+def is_bookkeeping(path: str, read: Reader) -> bool:
+    """A verdict or handoff document. Anything else in those folders is ordinary code."""
+    if path == "sdd/verdicts/.gitkeep":
+        return not read(path)
+    if re.fullmatch(r"sdd/verdicts/[A-Za-z0-9_]+\.yaml", path):
+        return read(path) is None or _load(read, path) is not None
+    return re.fullmatch(r"sdd/handoffs/[A-Za-z0-9_-]+\.(md|txt)", path) is not None
 
 
 def _covers(root: Path, audited: str, head: str, phase: int) -> bool:
     """True if nothing but bookkeeping changed after the audited commit."""
+    if not re.fullmatch(r"[0-9a-f]{7,64}", audited):
+        return False
     if _git(root, "merge-base", "--is-ancestor", audited, head) is None:
         return False
     files = _changed(root, audited, head)
-    allowed = {
-        artifact_path(phase, "AUDIT"),
-        "sdd/artifacts/STATE_SNAPSHOT.yaml",
-    }
-    return files is not None and all(
-        f in allowed or f.startswith(("sdd/verdicts/", "sdd/handoffs/")) for f in files
-    )
+    read = commit_reader(root, head)
+    allowed = {artifact_path(phase, "AUDIT"), STATE_PATH}
+    return files is not None and all(f in allowed or is_bookkeeping(f, read) for f in files)
 
 
-def check_full_verdict(root: Path, read: Reader, state: dict, head: str) -> None:
+def check_audit(root: Path, read: Reader, phase: int, head: str) -> None:
+    """`sdd audit` must have approved this code."""
+    audit = _load(read, artifact_path(phase, "AUDIT"))
+    if not audit or audit.get("verdict") != "APPROVED":
+        raise GateError("PHASE audit verdict is not APPROVED")
+    audited = str(audit.get("commit") or "")
+    if not audited or not _covers(root, audited, head, phase):
+        raise GateError("sdd audit is stale: run it again on the current commit")
+
+
+def check_full_verdict(root: Path, read: Reader, state: dict, head: str,
+                       extra: Optional[dict] = None) -> None:
     """A cross-family APPROVED verdict must cover `head`."""
     phase = state.get("current_phase")
     data = _load(read, f"sdd/verdicts/PHASE_{phase}.yaml")
     # Evidence is checked against the commit the auditor actually read.
     audited = str((data or {}).get("commit", ""))
-    errors = verdict_errors(data, commit_reader(root, audited), acceptance_names(read, phase))
+    errors = verdict_errors(data, commit_reader(root, audited), acceptance_names(read, phase), extra)
     if errors:
         raise GateError("invalid verdict: " + "; ".join(errors))
     if data["verdict"] != "APPROVED":
         raise GateError("external auditor verdict is REJECTED")
-    builder = model_family(state.get("implementer"))
+    builder = model_family(state.get("implementer"), extra)
     if builder is None:
         raise GateError("implementer model is not recorded")
-    if model_family(data["auditor_model"]) == builder:
+    if model_family(data["auditor_model"], extra) == builder:
         raise GateError(f"auditor and implementer are the same family ({builder})")
     if not _covers(root, audited, head, phase):
         raise GateError("verdict is stale: code changed after the audited commit")
+
+
+def rejected_commit(root: Path, read: Reader, state: dict) -> Optional[str]:
+    """Commit of a well-formed REJECTED external verdict on the current code, if any."""
+    phase = state.get("current_phase")
+    data = _load(read, f"sdd/verdicts/PHASE_{phase}.yaml")
+    if not data or data.get("verdict") != "REJECTED":
+        return None
+    audited = str(data.get("commit", ""))
+    if verdict_errors(data, commit_reader(root, audited), [], extra_families(read)):
+        return None
+    return audited if _covers(root, audited, "HEAD", phase) else None
+
+
+def _check_return_to_builder(root: Path, read: Reader, state: dict) -> None:
+    """AUDITING -> IMPLEMENTING needs a real rejection; the third one needs a human."""
+    phase = state.get("current_phase")
+    counted = state.get("rejections") or []
+    rejected = rejected_commit(root, read, state)
+    if rejected and rejected not in counted:
+        if len(counted) + 1 >= MAX_ROUNDS:
+            raise GateError(f"{MAX_ROUNDS} rejected rounds: escalate to a human (--approved-by)")
+        return
+    audit = _load(read, artifact_path(phase, "AUDIT")) or {}
+    if audit.get("verdict") == "REJECTED" and _covers(
+            root, str(audit.get("commit") or ""), "HEAD", phase):
+        return
+    raise GateError("nothing rejected this code: needs a REJECTED audit or verdict, or --approved-by")
 
 
 def check_transition(root: Path, state: dict, to_state: str,
@@ -210,74 +321,130 @@ def check_transition(root: Path, state: dict, to_state: str,
     from_state = state.get("current_state")
     phase = state.get("current_phase")
     read = disk_reader(root)
+    human = bool((approved_by or "").strip())
 
     if to_state == "DRAFT":
         return
     if to_state == "LOCKED":
-        if not (approved_by or "").strip():
+        if not human:
             raise GateError("locking the contract needs a human: --approved-by NAME")
         current = fingerprint(read, phase)
+        acceptance_names(read, phase)
         if state.get("lock") and state["lock"] != current:
             raise GateError("contract differs from the locked one: run `sdd amend` first")
         return
-    if from_state in ("LOCKED", "IMPLEMENTING", "AUDITING"):
+    if from_state in OPEN_STATES:
         check_lock(read, state)
-    if to_state == "AUDITING" and model_family(executor) is None:
+    if to_state == "AUDITING" and model_family(executor, extra_families(read)) is None:
         raise GateError("declare the implementer model: --executor (e.g. sonnet, gpt, gemini)")
-    if to_state == "IMPLEMENTING" and from_state == "AUDITING":
-        if state.get("rounds", 0) >= MAX_ROUNDS and not (approved_by or "").strip():
-            raise GateError(f"{MAX_ROUNDS} rejected rounds: escalate to a human (--approved-by)")
+    if to_state == "IMPLEMENTING" and from_state == "AUDITING" and not human:
+        _check_return_to_builder(root, read, state)
     if to_state == "COMPLETED":
-        audit = _load(read, artifact_path(phase, "AUDIT"))
-        if not audit or audit.get("verdict") != "APPROVED":
-            raise GateError("PHASE audit verdict is not APPROVED")
         head = (_git(root, "rev-parse", "HEAD") or "").strip()
-        dirty = _git(root, "status", "--porcelain", "--untracked-files=all")
+        dirty = _git(root, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all")
         if not head or dirty is None:
             raise GateError("COMPLETED needs a git repository with a commit")
-        bookkeeping = ("sdd/verdicts/", "sdd/handoffs/", "sdd/artifacts/STATE_SNAPSHOT.yaml",
-                       artifact_path(phase, "AUDIT"), ".sdd-metrics/", ".sdd-role")
-        loose = [line[3:] for line in dirty.splitlines() if not line[3:].startswith(bookkeeping)]
+        allowed = (STATE_PATH, artifact_path(phase, "AUDIT"), ".sdd-role")
+        loose = [f for f in (entry[3:] for entry in dirty.split("\0") if entry)
+                 if f not in allowed and not f.startswith(".sdd-metrics/")
+                 and not is_bookkeeping(f, read)]
         if loose:
             raise GateError(f"uncommitted changes were not audited: {', '.join(loose[:5])}")
-        audited = str(audit.get("commit") or "")
-        if not audited or not _covers(root, audited, head, phase):
-            raise GateError("sdd audit is stale: run it again on the current commit")
-        check_full_verdict(root, read, state, head)
+        check_audit(root, read, phase, head)
+        check_full_verdict(root, read, state, head, extra_families(read))
 
 
-def check_push(root: Path, base: str, head: str) -> str:
-    """May `base..head` enter a protected branch? Returns why, or raises GateError."""
-    read = commit_reader(root, head)
-    state = _load(read, "sdd/artifacts/STATE_SNAPSHOT.yaml")
+def _check_verdict_commits(root: Path, base: str, head: str) -> None:
+    """The auditor writes no code: a commit with a verdict holds nothing else."""
+    span = head if base == EMPTY_TREE else f"{base}..{head}"
+    for sha in (_git(root, "rev-list", "--no-merges", span, "--", "sdd/verdicts") or "").split():
+        listing = _git(root, "show", "--format=", "--name-only", "--no-renames", "-z", sha) or ""
+        files = [f for f in listing.split("\0") if f]
+        read = commit_reader(root, sha)
+        extra = [f for f in files if not is_bookkeeping(f, read) and f != STATE_PATH
+                 and not re.fullmatch(r"sdd/artifacts/PHASE_\d+_AUDIT\.yaml", f)]
+        if extra and any(f.endswith(".yaml") and f.startswith("sdd/verdicts/") for f in files):
+            raise GateError(f"commit {sha[:7]} mixes a verdict with code: {', '.join(extra[:5])}")
+
+
+def _check_contract_push(read: Reader, state: dict, before: dict) -> str:
+    phase = state.get("current_phase")
+    if state.get("current_state") not in ("DRAFT", "REFINED", "LOCKED"):
+        raise GateError("a contract change must arrive as DRAFT, REFINED or LOCKED")
+    check_lock(read, state)
+    if state.get("current_state") == "LOCKED":
+        acceptance_names(read, phase)
+    if before.get("current_phase") == phase and before.get("lock"):
+        same = state.get("lock") == before["lock"] and fingerprint(read, phase) == before["lock"]
+        if not same and len(state.get("amendments") or []) <= len(before.get("amendments") or []):
+            raise GateError("the approved contract changed without `sdd amend`")
+    return "contract change: a human must approve it"
+
+
+def _check_light(root: Path, read: Reader, trusted: Reader, before: dict,
+                 files: list[str], head: str) -> None:
+    if before.get("current_state") in OPEN_STATES:
+        raise GateError("a phase is open: light review does not apply")
+    config = (_load(trusted, "AGENTS.yaml") or {}).get("light_review") or {}
+    paths = tuple(config.get("paths") or LIGHT_PATHS)
+    outside = [
+        f for f in files if not is_bookkeeping(f, read)
+        and (not f.startswith(paths) or f.startswith(LIGHT_NEVER) or f.endswith("conftest.py"))
+    ]
+    if outside:
+        raise GateError(f"light review cannot cover protected paths: {', '.join(outside[:5])}")
+    data = _load(read, "sdd/verdicts/LIGHT.yaml")
+    audited = str((data or {}).get("commit", ""))
+    errors = verdict_errors(data, commit_reader(root, audited), [], extra_families(trusted))
+    if data and not data.get("requirements"):
+        errors.append("list what was checked under requirements")
+    if errors or data.get("verdict") != "APPROVED" or data.get("tier") != "light":
+        raise GateError("light review is not APPROVED: " + "; ".join(errors))
+    if not _covers(root, audited, head, before.get("current_phase")):
+        raise GateError("light review is stale: code changed after the reviewed commit")
+
+
+def check_push(root: Path, base: str, head: str, passed: Optional[set[str]] = None) -> str:
+    """May `base..head` enter a protected branch? Returns why, or raises GateError.
+
+    `base` is already on the protected branch, so it is the source of truth: the approved
+    contract, the model registry and the light paths are read from there, never from `head`.
+    `passed` holds the tests that passed in CI; without it that check is skipped.
+    """
+    read, trusted = commit_reader(root, head), commit_reader(root, base)
+    state = _load(read, STATE_PATH)
     if state is None:
         raise GateError("STATE_SNAPSHOT.yaml is missing or unreadable")
-    check_lock(read, state)
+    before = _load(trusted, STATE_PATH) or {}
     files = _changed(root, base, head)
     if files is None:
         raise GateError("cannot compute the changes being pushed (fetch first)")
-    if all(f.startswith(("sdd/verdicts/", "sdd/handoffs/")) for f in files):
+    _check_verdict_commits(root, base, head)
+    code = [f for f in files if not is_bookkeeping(f, read)]
+    if not code:
         return "bookkeeping only"
 
-    try:
-        check_full_verdict(root, read, state, head)
-        return "approved by external auditor"
-    except GateError as full_error:
-        current = state.get("current_state")
-        if current in ("DRAFT", "REFINED") and all(
-            f.startswith(("sdd/artifacts/", "sdd/handoffs/")) for f in files
-        ):
-            return "contract drafting only"
-        data = _load(read, "sdd/verdicts/LIGHT.yaml")
-        if current in ("LOCKED", "IMPLEMENTING", "AUDITING") or data is None:
-            raise full_error
-        touched = [f for f in files if f.startswith(PROTECTED_PATHS)]
-        if touched:
-            raise GateError(f"light review cannot cover protected paths: {', '.join(touched[:5])}")
-        audited = str(data.get("commit", ""))
-        errors = verdict_errors(data, commit_reader(root, audited), [])
-        if errors or data.get("verdict") != "APPROVED" or data.get("tier") != "light":
-            raise GateError("light review is not APPROVED: " + "; ".join(errors))
-        if not _covers(root, audited, head, state.get("current_phase")):
-            raise GateError("light review is stale: code changed after the reviewed commit")
+    phase = state.get("current_phase")
+    contract = {artifact_path(phase, "SPEC"), artifact_path(phase, "CONTRACT"), STATE_PATH}
+    if set(code) <= contract:
+        return _check_contract_push(read, state, before)
+    check_lock(read, state)
+    if STATE_PATH not in files and before.get("current_state") not in OPEN_STATES:
+        _check_light(root, read, trusted, before, files, head)
         return "approved by light review"
+
+    if before.get("current_phase") != phase or not before.get("lock"):
+        raise GateError(f"the protected branch has no approved contract for phase {phase}: "
+                        "merge SPEC, CONTRACT and the LOCKED state first")
+    if fingerprint(read, phase) != before["lock"]:
+        raise GateError("the contract differs from the one approved on the protected branch")
+    if state.get("current_state") not in ("AUDITING", "COMPLETED"):
+        raise GateError("the phase has not been audited")
+    check_audit(root, read, phase, head)
+    check_full_verdict(root, read, state, head, extra_families(trusted))
+    if passed is not None:
+        functional, _ = split_acceptance(_load(read, artifact_path(phase, "CONTRACT")) or {})
+        missing = [name for name in functional if name not in passed]
+        if missing:
+            raise GateError(f"acceptance tests did not pass in CI: {', '.join(missing[:5])}")
+    return "approved by external auditor"

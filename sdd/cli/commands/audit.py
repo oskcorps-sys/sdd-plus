@@ -4,7 +4,7 @@ The audit loop has 4 steps:
   1. Run pytest + capture coverage
   2. Verify coverage >= 85%
   3. Spec conformance: every deliverable listed in SPEC exists
-  4. Contract conformance: every acceptance test in CONTRACT exists
+  4. Contract conformance: every acceptance test in CONTRACT ran and passed
 
 Each step is a helper; `audit()` is just the orchestrator.
 """
@@ -32,11 +32,11 @@ COVERAGE_THRESHOLD = 85.0
 # ---------------------------------------------------------------------------
 
 
-def _run_tests(cov_json: str) -> tuple[bool, int]:
+def _run_tests(cov_json: str, junit: str) -> tuple[bool, int]:
     """Step 1: run pytest + write coverage report. Returns (passed, returncode)."""
     cmd = [
         sys.executable, "-m", "pytest", "tests/", "-v",
-        "--cov=sdd", f"--cov-report=json:{cov_json}",
+        "--cov=sdd", f"--cov-report=json:{cov_json}", f"--junitxml={junit}",
         "--tb=short", "--no-header", "-q",
     ]
     result = subprocess.run(cmd, capture_output=True, text=True)
@@ -89,56 +89,29 @@ def _check_spec_conformance(phase: int) -> tuple[bool, list[str]]:
     return (len(missing) == 0), missing
 
 
-def _collect_test_names() -> set[str]:
-    """Scan tests/ for `def test_*` definitions. Returns a flat set of names."""
-    names: set[str] = set()
-    tests_dir = Path("tests")
-    if not tests_dir.exists():
-        return names
-    for test_file in tests_dir.glob("test_*.py"):
-        try:
-            content = test_file.read_text(encoding="utf-8", errors="ignore")
-        except OSError:
-            continue
-        for line in content.splitlines():
-            stripped = line.strip()
-            if stripped.startswith("def test_"):
-                names.add(stripped.split("(")[0].replace("def ", ""))
-    return names
-
-
-def _check_contract_conformance(phase: int) -> tuple[bool, list[str]]:
-    """Step 4: every acceptance_test in CONTRACT.yaml must have a matching test.
-
-    Skips entries with `kind: criterion` (those are verified by other audit steps).
-    Returns (passed, missing_tests).
-    """
-    contract_path = Path(f"sdd/artifacts/PHASE_{phase}_CONTRACT.yaml")
-    if not contract_path.exists():
-        return False, [f"{contract_path.as_posix()} (missing)"]
-
+def _read_passed_tests(junit: str) -> set[str]:
+    """Tests that really ran and passed. Removes the report."""
     try:
-        with open(contract_path, "r", encoding="utf-8") as f:
-            contract_data = yaml.safe_load(f) or {}
-    except Exception:
-        return False, [f"{contract_path.as_posix()} (unreadable)"]
+        return gates.passed_tests(Path(junit))
+    finally:
+        Path(junit).unlink(missing_ok=True)
 
-    acceptance_tests = (contract_data or {}).get("acceptance_tests") if isinstance(contract_data, dict) else None
-    if not acceptance_tests:
-        return False, ["CONTRACT has no acceptance_tests"]
-    test_names = _collect_test_names()
 
-    missing: list[str] = []
-    for at in acceptance_tests:
-        if not isinstance(at, dict):
-            continue
-        if at.get("kind") == "criterion":
-            continue
-        name = at.get("name", "")
-        if name and name not in test_names:
-            missing.append(name)
+def _check_contract_conformance(phase: int, passed: set[str]) -> tuple[bool, list[str]]:
+    """Step 4: every acceptance test in the CONTRACT ran and passed.
 
-    return (len(missing) == 0), missing
+    `kind: criterion` entries cannot run; the external verdict must review each one.
+    """
+    path = f"sdd/artifacts/PHASE_{phase}_CONTRACT.yaml"
+    contract = gates._load(gates.disk_reader(Path.cwd()), path)
+    if contract is None:
+        return False, [f"{path} (missing or unreadable)"]
+    try:
+        functional, _ = gates.split_acceptance(contract)
+    except gates.GateError as exc:
+        return False, [str(exc)]
+    missing = [name for name in functional if name not in passed]
+    return not missing, missing
 
 
 def _head_commit() -> Optional[str]:
@@ -283,7 +256,10 @@ def audit(
 
     # Step 1: tests
     cov_json = "coverage.json"
-    tests_pass, returncode = _run_tests(cov_json)
+    junit = "sdd-junit.xml"
+    Path(junit).unlink(missing_ok=True)
+    tests_pass, returncode = _run_tests(cov_json, junit)
+    passed = _read_passed_tests(junit)
     steps["pytest"] = {"passed": tests_pass, "returncode": returncode}
     if not tests_pass:
         findings.append({"severity": "HIGH", "description": "Test failures detected"})
@@ -312,12 +288,12 @@ def audit(
         })
 
     # Step 4: contract conformance
-    contract_pass, missing_tests = _check_contract_conformance(audit_phase)
+    contract_pass, missing_tests = _check_contract_conformance(audit_phase, passed)
     steps["contract_conformance"] = {"passed": contract_pass, "missing_tests": missing_tests}
     if missing_tests:
         findings.append({
             "severity": "MEDIUM",
-            "description": f"Missing acceptance tests: {', '.join(missing_tests[:5])}",
+            "description": f"Acceptance tests that did not run and pass: {', '.join(missing_tests[:5])}",
         })
 
     # Step 5: the locked contract is untouched

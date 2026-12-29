@@ -12,6 +12,7 @@ from sdd.state_machine.machine import StateMachine
 def gate(
     base: str = typer.Option("", "--base", help="Commit already on the protected branch."),
     head: str = typer.Option("HEAD", "--head", help="Commit that wants to enter."),
+    junit: str = typer.Option("", "--junit", help="JUnit report: acceptance tests must have passed."),
     pre_push: bool = typer.Option(False, "--pre-push", help="Read git pre-push lines from stdin."),
 ) -> None:
     """Block unaudited changes from entering main/master."""
@@ -31,9 +32,10 @@ def gate(
             typer.echo("BLOCKED: --base is required", err=True)
             raise typer.Exit(1)
         ranges = [(base, head)]
+    passed = gates.passed_tests(Path(junit)) if junit else None
     for start, end in ranges:
         try:
-            typer.echo(f"OK: {gates.check_push(root, start, end)}")
+            typer.echo(f"OK: {gates.check_push(root, start, end, passed)}")
         except gates.GateError as exc:
             typer.echo(f"BLOCKED: {exc}", err=True)
             raise typer.Exit(1)

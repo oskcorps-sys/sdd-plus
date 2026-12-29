@@ -1,0 +1,80 @@
+# Server-side lock. Runs from the protected branch (pull_request_target), so a pull
+# request cannot change the rules that judge it. Setup: docs/GATES.md.
+#
+# All three jobs must be REQUIRED checks: GitHub treats a skipped job as passed.
+name: SDD Gate
+
+on:
+  pull_request_target:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdd-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  sdd-tests:
+    # The only job that runs code from the pull request. It has a read-only token and no secrets.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Refuse forks
+        if: github.event.pull_request.head.repo.full_name != github.repository
+        run: echo "Pull requests from forks are not accepted by this gate" && exit 1
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -e ".[dev]" build hatchling
+      - run: pytest tests/ --cov=sdd --cov-fail-under=85 --junitxml=sdd-junit.xml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdd-junit
+          path: sdd-junit.xml
+
+  sdd-gate:
+    # Trusted code only: the pull request is read as data, never checked out or run.
+    needs: sdd-tests
+    runs-on: ubuntu-latest
+    env:
+      BASE: ${{ github.event.pull_request.base.sha }}
+      HEAD: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install .
+      - run: git fetch origin "$HEAD"
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdd-junit
+          path: ${{ runner.temp }}/junit
+      - name: Gate
+        run: |
+          sdd gate --base "$BASE" --head "$HEAD" --junit "$RUNNER_TEMP/junit/sdd-junit.xml" | tee gate.txt
+          {
+            echo "## Before you approve"
+            echo '```'
+            cat gate.txt
+            git diff --stat "$BASE" "$HEAD" -- sdd/artifacts sdd/verdicts AGENTS.yaml .github
+            echo '```'
+            echo "Check that the verdict in the pull request is the one your auditor gave you."
+          } >> "$GITHUB_STEP_SUMMARY"
+        shell: bash
+
+  sdd-human-approval:
+    # Waits for the reviewer set on this environment.
+    needs: sdd-gate
+    runs-on: ubuntu-latest
+    environment: sdd-human-approval
+    steps:
+      - run: echo "Approved by a human on GitHub"
