@@ -5,7 +5,10 @@ from pathlib import Path
 
 import pytest
 import yaml
+from typer.testing import CliRunner
 
+from sdd.cli.main import app
+from sdd.schemas.agent import AgentsConfigSchema
 from sdd.enforcement import (
     SDD_HOOK_MARKER,
     check_files,
@@ -267,9 +270,10 @@ class TestLoadAgentsConfig:
         assert "src/**/*" in patterns
 
     def test_missing_enforcement_mode_defaults_to_denylist(self, tmp_path):
+        # Name kept because the Phase 8 contract refers to it; the default is now strict.
         _write_agents(tmp_path)
         cfg = load_agents_config(tmp_path)
-        assert get_enforcement_mode(cfg) == "denylist"
+        assert get_enforcement_mode(cfg) == "strict_allowlist"
 
     def test_invalid_enforcement_mode_rejected(self, tmp_path):
         agents = {
@@ -417,3 +421,39 @@ def test_install_hooks_preserves_existing(tmp_path):
     backup = hooks_dir / "pre-commit.pre-sdd"
     assert backup.exists()
     assert "original" in backup.read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Phase 8: strict by default
+# ---------------------------------------------------------------------------
+
+
+def _check(root, path):
+    return CliRunner().invoke(
+        app, ["check-patterns", "--role", "implementer", "--files", path, "--repo-root", str(root)])
+
+
+_ROLE = {"description": "Writes code", "allowed_file_patterns": ["src/**/*"],
+         "forbidden_file_patterns": ["secret.txt"]}
+
+
+def test_missing_mode_is_strict(tmp_path):
+    _write_agents(tmp_path, {"version": 1, "roles": {"implementer": _ROLE}})
+    assert _check(tmp_path, "notes.md").exit_code == 1
+    assert _check(tmp_path, "src/app.py").exit_code == 0
+    config = AgentsConfigSchema.model_validate({"roles": {"implementer": _ROLE}})
+    assert config.enforcement.mode == "strict_allowlist"
+
+
+def test_explicit_denylist_still_works(tmp_path):
+    _write_agents(tmp_path, {"version": 1, "enforcement": {"mode": "denylist"},
+                             "roles": {"implementer": _ROLE}})
+    assert _check(tmp_path, "notes.md").exit_code == 0
+    assert _check(tmp_path, "secret.txt").exit_code == 1
+
+
+def test_strict_role_without_allowed_patterns_says_how_to_fix_it(tmp_path):
+    _write_agents(tmp_path, {"version": 1, "roles": {"implementer": {"description": "x"}}})
+    result = _check(tmp_path, "notes.md")
+    assert result.exit_code == 1
+    assert "allowed_file_patterns" in result.output

@@ -74,11 +74,12 @@ class TestAgentsConfigSchema:
         assert config.version == 1
 
     def test_enforcement_mode_defaults_to_denylist(self):
+        # Name kept because the Phase 8 contract refers to it; the default is now strict.
         config = AgentsConfigSchema.model_validate({
             "version": 1,
             "roles": {"implementer": {"description": "test"}},
         })
-        assert config.enforcement.mode == "denylist"
+        assert config.enforcement.mode == "strict_allowlist"
 
     def test_enforcement_mode_accepts_strict_allowlist(self):
         config = AgentsConfigSchema.model_validate({

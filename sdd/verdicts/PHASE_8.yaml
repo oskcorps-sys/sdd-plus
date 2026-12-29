@@ -1,0 +1,49 @@
+commit: ab819f282349cfec8e0c87bf860fc8d1b706a075
+auditor_model: Gemini (Google)
+tier: full
+verdict: APPROVED
+tests_run: true
+requirements:
+  - id: test_missing_mode_is_strict
+    met: true
+    evidence: "get_enforcement_mode and EnforcementConfigSchema default to strict_allowlist; test_missing_mode_is_strict ran and passed in pytest (447 passed, 92.10% coverage)."
+    evidence_at: sdd/enforcement.py:127
+  - id: test_explicit_denylist_still_works
+    met: true
+    evidence: "Explicit enforcement.mode: denylist allows unlisted files and blocks forbidden_file_patterns; test_explicit_denylist_still_works ran and passed in pytest."
+    evidence_at: tests/test_enforcement.py:448
+  - id: test_strict_role_without_allowed_patterns_says_how_to_fix_it
+    met: true
+    evidence: "check_patterns exits 1 and prints guidance naming allowed_file_patterns and enforcement.mode: denylist when strict_allowlist has no allowed patterns; test ran and passed."
+    evidence_at: sdd/cli/commands/check_patterns.py:147
+  - id: test_empty_light_paths_disable_light_review
+    met: true
+    evidence: "_check_light falls back to LIGHT_PATHS only when config.get('paths') is None so paths: [] disables light review; parametrized test over src/app.py and docs/notes.md ran and passed."
+    evidence_at: sdd/gates.py:462
+  - id: test_contract_push_cannot_drop_completed_phases
+    met: true
+    evidence: "_check_completed_kept enforces monotonic completed_phases in both _check_contract_push (including the just-closed phase) and _check_phase_push; verified by pytest and a separate temp-repo test dropping only the just-closed phase."
+    evidence_at: sdd/gates.py:417
+  - id: test_one_version_2_0_0
+    met: true
+    evidence: "pyproject.toml and sdd/__init__.py both declare 2.0.0; test_one_version_2_0_0 ran and passed."
+    evidence_at: pyproject.toml:7
+  - id: criterion_existing_tests_not_weakened
+    met: true
+    evidence: "Diff under tests/ changes only the exact five allowed existing assertions plus the single enforcement: {mode: denylist} line in _AGENTS_YAML in tests/test_hooks_cli.py, removes no tests, and adds only Phase 8 tests; no changes to .github/workflows or AGENTS.yaml."
+    evidence_at: tests/test_hooks_cli.py:20
+  - id: criterion_coverage
+    met: true
+    evidence: "Full suite run on Python 3.13.18 at commit ab819f282349cfec8e0c87bf860fc8d1b706a075 passed 447/447 tests with 92.10% total coverage (>= 85%)."
+    evidence_at: sdd/artifacts/PHASE_8_AUDIT.yaml:13
+findings:
+  - severity: minor
+    title: Direct Python callers of check_files still default to denylist
+    evidence: "check_files keeps mode: str = 'denylist' as its default parameter while get_enforcement_mode and AgentsConfigSchema default to strict_allowlist (CLI always passes mode explicitly)."
+    evidence_at: sdd/enforcement.py:146
+    fix: Document that callers invoking check_files directly must pass mode from get_enforcement_mode, or switch its default to strict_allowlist in a future phase that updates direct unit tests.
+  - severity: minor
+    title: Contract push test does not isolate dropping only the just-closed phase
+    evidence: "test_contract_push_cannot_drop_completed_phases parametrizes kept over [[], [1]], so dropping only the newly closed phase 1 while keeping phase 0 (kept=[0]) is not tested independently, although _check_contract_push enforces it."
+    evidence_at: tests/test_gates.py:725
+    fix: Add [0] to the kept parameter list in test_contract_push_cannot_drop_completed_phases and test a base snapshot where completed_phases does not yet repeat current_phase.

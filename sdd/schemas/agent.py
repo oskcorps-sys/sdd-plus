@@ -26,7 +26,7 @@ class AgentRoleSchema(BaseModel):
 class EnforcementConfigSchema(BaseModel):
     """File-pattern enforcement configuration."""
 
-    mode: Literal["denylist", "strict_allowlist"] = Field("denylist")
+    mode: Literal["denylist", "strict_allowlist"] = Field("strict_allowlist")
 
 
 class AgentsConfigSchema(BaseModel):
