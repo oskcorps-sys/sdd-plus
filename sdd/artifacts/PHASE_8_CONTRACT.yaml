@@ -1,5 +1,5 @@
 phase: 8
-contract_id: contract-phase-8-v1
+contract_id: contract-phase-8-v2
 created_at: "2026-12-29T15:15:00Z"
 status: COMMITTED
 
@@ -11,6 +11,7 @@ constraints:
   - "No change to .github/workflows, AGENTS.yaml or role permissions"
   - "An explicit mode: denylist keeps working as today"
   - "Existing tests may change only where they assert the old default or version 0.4.0/0.2.0: test_missing_enforcement_mode_defaults_to_denylist, test_enforcement_mode_defaults_to_denylist, the two version asserts in tests/test_packaging.py and the one in tests/test_setup.py"
+  - "Also allowed: add enforcement: {mode: denylist} to the _AGENTS_YAML fixture in tests/test_hooks_cli.py, which five tests share. No assertion in that file changes"
 
 acceptance_tests:
   - name: "test_missing_mode_is_strict"
@@ -47,7 +48,7 @@ acceptance_tests:
     kind: "criterion"
     given: "The diff under tests/"
     when: "The external auditor reviews it"
-    then: "Only the tests named in constraints changed, and none was removed"
+    then: "Only the tests and the fixture named in constraints changed, and no test was removed"
 
   - name: "criterion_coverage"
     kind: "criterion"
