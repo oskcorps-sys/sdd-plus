@@ -25,6 +25,7 @@ scope:
     - "CHANGELOG.md — 2.0.0 entry with the breaking default"
     - "tests/test_gates.py — acceptance tests"
     - "tests/test_enforcement.py — acceptance tests"
+    - "tests/test_hooks_cli.py — shared fixture declares denylist"
   deferred:
     - "R3-M01: moving sdd-tests out of pull_request_target. Accepted limit: no secrets, no write token."
     - "R3-m03: skipping tests or approval for pull requests with only records. Rare, and skipping checks adds a way around them."

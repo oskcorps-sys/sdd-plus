@@ -3,7 +3,7 @@ created_at: '2026-05-19T23:00:00Z'
 description: Current state of the SDD+ project
 current_phase: 8
 current_state: LOCKED
-last_updated: '2026-12-29T15:14:33.753877Z'
+last_updated: '2026-12-29T16:42:47.896645Z'
 completed_phases:
 - 0
 - 1
@@ -16,10 +16,20 @@ completed_phases:
 metadata:
   branch: feature/phase-4
   description: Phase 4 - Harness Closure (file-pattern enforcement + git integration)
-locked_at: '2026-12-29T15:14:33.753887Z'
+locked_at: '2026-12-29T16:42:47.896661Z'
 lock:
-  SPEC: 4123447ab472458188016c3bab20421828db28991968626bcaa98fced7d8ed4b
-  CONTRACT: 7da17d0b967d4eb48144e59d51b28655a8f86bee99ae106dc7f8a7b9e5c55b30
+  SPEC: 79faf9891e48178f2119a81af3c51bbcc2ebe2eab79dbcb9a02b1e08a1c6f1e4
+  CONTRACT: 4618d560d53fb3d1290eaabad007b04dfa748bb58bfc4f9b3c7de989881690a1
 implementer: null
 rejections: []
-locked_by: 'Oscar Franco (pending: takes effect with the GitHub approval)'
+locked_by: Oscar Franco
+amendments:
+- phase: 8
+  approved_by: Oscar Franco
+  reason: 'Constraint omitted the shared fixture in tests/test_hooks_cli.py: five
+    tests depend on the old default. Allow adding enforcement mode denylist to that
+    fixture only.'
+  at: '2026-12-29T16:42:45.348541+00:00'
+  previous_lock:
+    SPEC: 4123447ab472458188016c3bab20421828db28991968626bcaa98fced7d8ed4b
+    CONTRACT: 7da17d0b967d4eb48144e59d51b28655a8f86bee99ae106dc7f8a7b9e5c55b30
