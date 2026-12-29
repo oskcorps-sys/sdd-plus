@@ -1,0 +1,59 @@
+phase: 8
+contract_id: contract-phase-8-v1
+created_at: "2026-12-29T15:15:00Z"
+status: COMMITTED
+
+specification:
+  title: "Phase 8 — Strict by default, version 2.0.0"
+  description: "See PHASE_8_SPEC.yaml."
+
+constraints:
+  - "No change to .github/workflows, AGENTS.yaml or role permissions"
+  - "An explicit mode: denylist keeps working as today"
+  - "Existing tests may change only where they assert the old default or version 0.4.0/0.2.0: test_missing_enforcement_mode_defaults_to_denylist, test_enforcement_mode_defaults_to_denylist, the two version asserts in tests/test_packaging.py and the one in tests/test_setup.py"
+
+acceptance_tests:
+  - name: "test_missing_mode_is_strict"
+    given: "AGENTS.yaml without enforcement.mode, and a role with allowed patterns"
+    when: "sdd check-patterns runs on a file that no pattern lists"
+    then: "It exits 1; the schema default is strict_allowlist too"
+
+  - name: "test_explicit_denylist_still_works"
+    given: "AGENTS.yaml with mode: denylist"
+    when: "sdd check-patterns runs on a file that no pattern lists"
+    then: "It exits 0, and a forbidden file still exits 1"
+
+  - name: "test_strict_role_without_allowed_patterns_says_how_to_fix_it"
+    given: "Strict mode and a role without allowed_file_patterns"
+    when: "sdd check-patterns runs"
+    then: "It exits 1 and the message names allowed_file_patterns"
+
+  - name: "test_empty_light_paths_disable_light_review"
+    given: "light_review.paths: [] on the protected branch"
+    when: "A light review covers a change in src/ or docs/"
+    then: "The gate blocks it; a missing key still uses the default paths"
+
+  - name: "test_contract_push_cannot_drop_completed_phases"
+    given: "A protected branch with completed phases"
+    when: "A contract push removes any of them, or the phase that just closed"
+    then: "The gate blocks it"
+
+  - name: "test_one_version_2_0_0"
+    given: "pyproject.toml and sdd/__init__.py"
+    when: "Both versions are read"
+    then: "Both are 2.0.0"
+
+  - name: "criterion_existing_tests_not_weakened"
+    kind: "criterion"
+    given: "The diff under tests/"
+    when: "The external auditor reviews it"
+    then: "Only the tests named in constraints changed, and none was removed"
+
+  - name: "criterion_coverage"
+    kind: "criterion"
+    given: "The whole suite"
+    when: "sdd audit runs"
+    then: "Coverage is at least 85%"
+
+defer_to_next_phase:
+  - "R3-M01 and R3-m03, with the reasons in PHASE_8_SPEC.yaml"
