@@ -44,7 +44,7 @@ reviews the commits and writes `sdd/verdicts/LIGHT.yaml` with `tier: light` and 
 under `requirements`. It covers only `src/`, `tests/`, `docs/`, `README.md` and `CHANGELOG.md`,
 or `light_review.paths` in the protected branch. Never `sdd/`, `.github/`, `AGENTS.yaml`,
 `pyproject.toml`, `conftest.py`, `tests/**/__init__.py` or this file. An entry ending in `/` is a
-folder; any other is one exact file.
+folder; any other is one exact file. `light_review.paths: []` turns light review off.
 
 ## Server lock (one-time setup by the human)
 
@@ -80,5 +80,6 @@ The first merge of this workflow is judged by the human alone: the lock is not t
   local commands, not the comparison with the protected branch.
 - CI runs the tests of the pull request, and that code can lie or forge its own report. Finding
   that is the auditor's job. The job has no secrets, no write token and must never use a cache.
-- A project whose `AGENTS.yaml` omits `enforcement.mode` gets the older `denylist`, which only
-  blocks what is listed. Set `strict_allowlist`, as this repository does.
+- A project whose `AGENTS.yaml` omits `enforcement.mode` is `strict_allowlist`: a role may only
+  touch its `allowed_file_patterns`. `mode: denylist` keeps the older, more permissive behavior,
+  which only blocks what is listed.

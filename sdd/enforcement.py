@@ -2,7 +2,7 @@
 sdd/enforcement.py — File-pattern enforcement for the SDD+ authority matrix.
 
 Enforcement supports two modes:
-  - denylist: current/default behavior; forbidden matches are violations.
+  - denylist: only forbidden matches are violations; must be set explicitly.
   - strict_allowlist: files must match allowed_file_patterns and must not match
     forbidden_file_patterns.
 
@@ -119,12 +119,12 @@ def get_allowed_patterns(role: str, agents_config: dict) -> list[str]:
 
 
 def get_enforcement_mode(agents_config: dict) -> str:
-    """Return configured enforcement mode, defaulting to denylist.
+    """Return configured enforcement mode, defaulting to strict_allowlist.
 
     Raises ValueError for unknown modes so callers can fail clearly.
     """
     enforcement = agents_config.get("enforcement", {}) or {}
-    mode = enforcement.get("mode", "denylist")
+    mode = enforcement.get("mode", "strict_allowlist")
     if mode not in {"denylist", "strict_allowlist"}:
         raise ValueError(
             "Invalid enforcement.mode: "

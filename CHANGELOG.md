@@ -4,7 +4,14 @@ All notable changes to SDD+ are documented here.
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-29
+
 ### Changed (breaking)
+- A project that does not set `enforcement.mode` is now `strict_allowlist`. A role without
+  `allowed_file_patterns` is blocked; add them, or set `mode: denylist` to keep the old behavior.
+- `light_review.paths: []` turns light review off instead of using the default paths.
+- `completed_phases` only grows: a push that removes a phase is blocked.
+- One version number, 2.0.0, in `pyproject.toml` and `sdd.__version__`.
 - `sdd audit` rejects a missing or unreadable SPEC/CONTRACT, or a contract without acceptance tests.
 - LOCKED requires `--approved-by`; AUDITING requires `--executor` with a known model.
 - COMPLETED requires an APPROVED audit and an APPROVED verdict from another model family.

@@ -2,12 +2,14 @@
 
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
 import yaml
 from typer.testing import CliRunner
 
+import sdd
 from sdd import gates
 from sdd.cli.main import app
 from sdd.enforcement import install_hook
@@ -700,3 +702,51 @@ def test_any_builder_can_be_audited_by_another_family(project, builder, auditor)
     approve(project, build(project, builder=builder), auditor=auditor)
     machine(project).transition("COMPLETED", "auditor")
     assert machine(project).get_state()["current_state"] == "COMPLETED"
+
+
+# ---------------------------------------------------------------------------
+# Phase 8
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("path", ["src/app.py", "docs/notes.md"])
+def test_empty_light_paths_disable_light_review(closed, path):
+    default = git(closed, "rev-parse", "HEAD")
+    write(closed, path, "x = 1\n")
+    assert gates.check_push(closed, default, light(closed, commit(closed))) == "approved by light review"
+    git(closed, "reset", "-q", "--hard", default)
+    write(closed, "AGENTS.yaml", {"light_review": {"paths": []}})
+    off = commit(closed)
+    write(closed, path, "x = 1\n")
+    with pytest.raises(gates.GateError, match="protected"):
+        gates.check_push(closed, off, light(closed, commit(closed)))
+
+
+@pytest.mark.parametrize("kept", [[], [1]])
+def test_contract_push_cannot_drop_completed_phases(closed, kept):
+    write(closed, STATE, {**saved_state(closed), "completed_phases": [0, 1]})
+    base = commit(closed)
+    dropped = [p for p in [0, 1] if p not in kept]
+    with pytest.raises(gates.GateError, match="cannot lose phases"):
+        gates.check_push(closed, base, open_phase_two(closed, completed_phases=kept))
+    assert dropped
+    git(closed, "reset", "-q", "--hard", base)
+    assert "human" in gates.check_push(closed, base, open_phase_two(closed, completed_phases=[0, 1]))
+
+
+def test_code_push_cannot_drop_completed_phases(project):
+    write(project, STATE, {**saved_state(project), "completed_phases": [0]})
+    commit(project, "earlier phase")
+    head = approve(project, build(project))
+    base = contract_commit(project)
+    assert gates.check_push(project, base, head)
+    write(project, STATE, {**saved_state(project), "completed_phases": []})
+    sha = commit(project, "dropped")
+    with pytest.raises(gates.GateError, match="cannot lose phases"):
+        gates.check_push(project, base, approve(project, sha))
+
+
+def test_one_version_2_0_0():
+    repo = Path(__file__).resolve().parents[1]
+    declared = tomllib.loads((repo / "pyproject.toml").read_text(encoding="utf-8"))
+    assert declared["project"]["version"] == sdd.__version__ == "2.0.0"

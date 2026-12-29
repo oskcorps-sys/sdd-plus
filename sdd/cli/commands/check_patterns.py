@@ -77,7 +77,7 @@ def check_patterns(
         help="Path to the git repository root (default: current directory).",
     ),
 ) -> None:
-    """Check file paths against the active role's forbidden_file_patterns.
+    """Check file paths against the active role's allowed and forbidden patterns.
 
     Exit 0 when there are no violations or when no role is active (advisory
     no-op).  Exit 1 when one or more violations are found.
@@ -144,4 +144,10 @@ def check_patterns(
         raise typer.Exit(code=0)
 
     _print_violations(violations, active_role, mode)
+    if mode == "strict_allowlist" and not allowed:
+        typer.echo(
+            f"Role '{active_role}' has no allowed_file_patterns in AGENTS.yaml. "
+            "Add them, or set enforcement.mode: denylist.",
+            err=True,
+        )
     raise typer.Exit(code=1)

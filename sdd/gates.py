@@ -414,6 +414,14 @@ def _new_amendments(state: dict, before: dict) -> list[dict]:
     return added
 
 
+def _check_completed_kept(state: dict, before: dict, closed: set) -> None:
+    """completed_phases only grows: nothing listed, or just closed, can disappear."""
+    required = set(before.get("completed_phases") or []) | closed
+    lost = required - set(state.get("completed_phases") or [])
+    if lost:
+        raise GateError(f"completed_phases cannot lose phases: {', '.join(map(str, sorted(lost)))}")
+
+
 def _check_contract_push(read: Reader, state: dict, before: dict) -> str:
     phase = state.get("current_phase")
     check_lock(read, state)
@@ -428,6 +436,7 @@ def _check_contract_push(read: Reader, state: dict, before: dict) -> str:
         done = set(before.get("completed_phases") or []) | ({old_phase} if closed else set())
         if set(state.get("completed_phases") or []) - done:
             raise GateError("a contract change cannot mark phases as completed")
+        _check_completed_kept(state, before, done if closed else set())
         if phase != old_phase:
             if not closed:
                 raise GateError(f"phase {old_phase} is still open on the protected branch")
@@ -450,7 +459,9 @@ def _check_light(root: Path, read: Reader, trusted: Reader, before: dict,
     if before.get("current_state") != "COMPLETED":
         raise GateError("a phase is open: light review does not apply")
     config = (_load(trusted, "AGENTS.yaml") or {}).get("light_review") or {}
-    paths = config.get("paths") or LIGHT_PATHS
+    paths = config.get("paths")
+    if paths is None:  # an empty list turns light review off
+        paths = LIGHT_PATHS
     outside = [
         f for f in files if not is_bookkeeping(f, read)
         and (not _matches(f, paths) or _matches(f, LIGHT_NEVER) or f.startswith("sdd/")
@@ -486,6 +497,7 @@ def _check_phase_push(root: Path, read: Reader, trusted: Reader, state: dict, be
         raise GateError("an amendment needs its own contract change, without code")
     if set(state.get("completed_phases") or []) - set(before.get("completed_phases") or []) - {phase}:
         raise GateError("completed_phases lists a phase that was never audited")
+    _check_completed_kept(state, before, set())
     check_audit(root, read, phase, head)
     check_full_verdict(root, read, state, head, extra_families(trusted))
     if passed is not None:

@@ -17,6 +17,7 @@ runner = CliRunner()
 
 _AGENTS_YAML = {
     "version": 1,
+    "enforcement": {"mode": "denylist"},
     "roles": {
         "implementer": {
             "forbidden_file_patterns": [
