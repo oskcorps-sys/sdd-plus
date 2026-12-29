@@ -1,0 +1,226 @@
+commit: "c8edfa50216abd594494ab1212fe63bc2c1d5531"
+auditor_model: "Gemini (Google · Antigravity)"
+tier: full
+verdict: REJECTED
+tests_run: true
+repository: https://github.com/oskcorps-sys/sdd-plus
+branch: sdd-plus-2.0
+base_commit: "17549ccc9cd3e07e67da6f7a23dce5d0958c1dcb"
+round2_base_commit: "5ae7812596077544490401a73805a034e1de5731"
+builder_model: "Claude (Anthropic)"
+previous_audit: "sdd/verdicts/SDD_PLUS_2_0.yaml"
+files_changed_total: 26
+files_changed_round2: 15
+test_results:
+  python: "3.13.18"
+  command: 'uv pip install -e ".[dev]" build hatchling && pytest -v'
+  passed: 399
+  failed: 0
+  warnings: 4
+  coverage_percent: 92
+  notes: "Ejecutado en copia limpia del commit c8edfa50216abd594494ab1212fe63bc2c1d5531 con entorno virtual Python 3.13.18 fuera del repositorio. Todos los ataques de la auditoría anterior y las variantes nuevas se reprodujeron en repositorios Git temporales aislados sin alterar el árbol de trabajo."
+summary: "La ronda 2 mejora de forma sustancial los candados: compara el contrato contra la rama protegida, exige pruebas ejecutadas vía JUnit, añade flujo servidor con entorno de aprobación humana, corrige las regresiones de pruebas y soporta familias extensibles. Sin embargo, se reprodujeron cuatro bloqueantes que permiten alterar un contrato aprobado sin sdd amend válido, introducir código nuevo bajo el candado de una fase ya COMPLETED, eludir la lista blanca de revisión ligera y fusionar PRs evaluados contra un base desactualizado según la guía de docs/GATES.md."
+counts:
+  blocker: 4
+  major: 4
+  minor: 4
+
+requirements:
+  - id: "1. La auditoría falla si falta el SPEC o el CONTRACT, o si no hay pruebas de aceptación que corran y pasen."
+    met: true
+    result: Cumplido
+    evidence: "sdd audit rechaza SPEC ausente o vacío, CONTRACT ausente o malformado, listas vacías, contratos solo con kind: criterion y pruebas funcionales que no hayan corrido y pasado en el reporte JUnit de pytest. Queda un caso borde menor en pruebas parametrizadas con skip parcial (F11)."
+    evidence_at: "sdd/cli/commands/audit.py:100"
+  - id: "2. Un contrato aprobado en la rama protegida no se puede cambiar sin sdd amend y aprobación humana en GitHub."
+    met: false
+    result: Incumplido
+    evidence: "En PRs de código el contrato sí se compara contra base, pero en PRs de contrato _check_contract_push solo compara len(amendments): acepta amendments como cadena o diccionarios vacíos, borrado del historial previo y cambio de current_phase para abandonar una fase bloqueada sin sdd amend (F01). Además docs/GATES.md no exige rama actualizada antes del merge (F04)."
+    evidence_at: "sdd/gates.py:379"
+  - id: "3. No se llega a COMPLETED sin auditoría APPROVED y veredicto APPROVED de otra familia de modelo, sobre el código actual."
+    met: false
+    result: Parcial
+    evidence: "check_transition y check_push comprueban auditoría APPROVED, veredicto APPROVED de otra familia y cobertura del commit actual, pero verdict_errors acepta evidence: null porque str(None) resulta no vacío (F06) y check_push permite reutilizar el lock retenido de una fase ya COMPLETED para meter código nuevo sin un contrato que lo cubra, e incluso borrar lock al llegar a COMPLETED (F02)."
+    evidence_at: "sdd/gates.py:203"
+  - id: "4. No entra código sin auditar a main/master, una vez activada la configuración de docs/GATES.md."
+    met: false
+    result: Incumplido
+    evidence: "Con la configuración exacta de docs/GATES.md:50-58 faltan la exigencia de rama actualizada respecto a la base (permitiendo fusionar un PR validado contra un BASE obsoleto tras avanzar master) y el anclaje de fuente esperada de los checks requeridos (F04); además check_push permite empujar código arbitrario bajo una fase ya COMPLETED reutilizando su contrato viejo (F02)."
+    evidence_at: "docs/GATES.md:52"
+  - id: "5. La revisión ligera nunca cubre contrato, estado ni los propios candados."
+    met: false
+    result: Incumplido
+    evidence: "_check_light compara prefijos con startswith, permitiendo archivos ejecutables como README.md.py y CHANGELOG.md.sh incluso con el AGENTS.yaml de este repositorio; en repositorios con LIGHT_PATHS por defecto permite tests/__init__.py que se ejecuta al recolectar pytest; y OPEN_STATES excluye DRAFT y REFINED, permitiendo revisión ligera mientras una fase está abierta tras sdd amend (F03)."
+    evidence_at: "sdd/gates.py:392"
+  - id: "6. El tercer rechazo externo escala al humano."
+    met: true
+    result: Cumplido
+    evidence: "_check_return_to_builder y StateMachine.transition cuentan commits distintos con veredicto externo REJECTED y bloquean inmediatamente al tercer rechazo exigiendo --approved-by. Queda un hueco menor local al encadenar un nuevo commit con auditoría local REJECTED (F09)."
+    evidence_at: "sdd/gates.py:308"
+  - id: "7. El auditor no escribe código."
+    met: false
+    result: Parcial
+    evidence: "AGENTS.yaml activa strict_allowlist impidiendo al auditor editar código en sdd/ o tests/, pero en el servidor _check_verdict_commits usa --no-merges y omite commits de merge que mezclen veredicto y código (F05), y localmente get_staged_files sin -z falla abierto y rompe patrones con nombres no ASCII (F08)."
+    evidence_at: "sdd/gates.py:360"
+  - id: "8. Agnóstico: cualquier herramienta puede construir o auditar; solo importa que el modelo auditor sea de otra familia."
+    met: true
+    result: Cumplido
+    evidence: "Los roles en AGENTS.yaml aceptan cualquier ejecutor, model_families permite registrar nuevos proveedores por configuración desde la rama protegida sin cambiar código ni sobrescribir familias integradas, y la identidad declarada se confirma por el humano en GitHub según decisión del dueño."
+    evidence_at: "sdd/gates.py:52"
+
+previous_findings:
+  - id: B01
+    status: parcial
+    evidence: "El ataque original en PR de código (editar contrato y huella juntos) ahora falla en check_push al comparar contra before['lock'] en la rama protegida (reproducido y bloqueado). Sigue abierto en PRs de contrato porque _check_contract_push solo comprueba len(amendments) aceptando amendments: 'x', [{}] o borrado de historial previo, y permite saltar de fase abandonando una fase LOCKED (F01)."
+    evidence_at: "sdd/gates.py:379"
+  - id: B02
+    status: parcial
+    evidence: "La aprobación humana real de contrato y merge se movió al entorno protegido sdd-human-approval en GitHub Actions (.github/workflows/sdd-gate.yml:74-80), acorde con la decisión del dueño. Sigue parcial porque _check_contract_push no valida el registro de enmienda ni locked_by (F01), docs/GATES.md no fija fuente esperada ni rama actualizada (F04), y el --approved-by de escalado local no se verifica en servidor."
+    evidence_at: ".github/workflows/sdd-gate.yml:78"
+  - id: B03
+    status: parcial
+    evidence: "Se añadió ejecución de pruebas en CI con reporte JUnit verificado por sdd-gate y confirmación humana del veredicto externo en GitHub. Sigue parcial porque sdd-tests ejecuta código del PR dentro de pull_request_target pudiendo falsificar sdd-junit.xml (F07), verdict_errors acepta evidence: null (F06) y una fase COMPLETED puede reutilizarse para auditar código fuera de contrato (F02)."
+    evidence_at: ".github/workflows/sdd-gate.yml:34"
+  - id: B04
+    status: parcial
+    evidence: "check_push ahora exige check_audit en todo PR de código y existe el workflow servidor sdd-gate.yml (ataque original cerrado). Sigue parcial por la omisión de rama actualizada y fuente esperada en docs/GATES.md (F04) y por permitir empuje de código bajo una fase ya COMPLETED (F02)."
+    evidence_at: "sdd/gates.py:443"
+  - id: B05
+    status: parcial
+    evidence: "Se bloquearon pyproject.toml, STATE_MACHINE.yaml, sdd/, .github/, AGENTS.yaml, docs/GATES.md, conftest.py y requirements vacíos (ataques originales cerrados). Sigue parcial porque startswith(paths) deja pasar README.md.py y CHANGELOG.md.sh, LIGHT_PATHS por defecto deja pasar tests/__init__.py y OPEN_STATES permite revisión ligera en DRAFT y REFINED (F03)."
+    evidence_at: "sdd/gates.py:392"
+  - id: B06
+    status: parcial
+    evidence: "AGENTS.yaml usa strict_allowlist con lista positiva estricta para auditor y prohíbe AGENTS.yaml a ambos roles; check-patterns --staged falla cerrado sin rol o sin configuración. Sigue parcial porque _check_verdict_commits omite merges con --no-merges (F05), get_staged_files sin -z falla abierto y falla en rutas no ASCII (F08) y get_enforcement_mode mantiene denylist por defecto."
+    evidence_at: "AGENTS.yaml:9"
+  - id: M01
+    status: cerrado
+    evidence: "split_acceptance rechaza entradas malformadas, sin nombre, duplicadas y contratos sin pruebas funcionales ejecutables; sdd audit y sdd-gate verifican ejecución real mediante JUnit XML de pytest; tests/conftest.py siembra una prueba funcional real. Solo resta el detalle menor de skip parcial en parametrizadas (F11)."
+    evidence_at: "sdd/gates.py:143"
+  - id: M02
+    status: parcial
+    evidence: "Ya no se cuentan transiciones vacías sino commits distintos con veredicto externo REJECTED, escalando de inmediato al tercero. Sigue parcial por el rodeo local mediante nuevo commit más auditoría local REJECTED y porque rejected_commit no exige distinta familia de modelo (F09)."
+    evidence_at: "sdd/gates.py:302"
+  - id: M03
+    status: cerrado
+    evidence: "Se añadió el registro extensible model_families en AGENTS.yaml leído desde la rama protegida sin permitir reasignar familias integradas; bajo la decisión del dueño sobre identidad declarada confirmada en GitHub, el hallazgo queda cerrado."
+    evidence_at: "sdd/gates.py:65"
+  - id: M04
+    status: parcial
+    evidence: "is_bookkeeping ya rechaza scripts arbitrarios como sdd/verdicts/run.py y sdd/handoffs/run.sh. Sigue parcial porque considera bookkeeping borrar archivos de veredicto y añadir cualquier mapeo YAML arbitrario bajo sdd/verdicts/, y no comprueba si un archivo en sdd/handoffs/ es enlace simbólico (F10)."
+    evidence_at: "sdd/gates.py:238"
+  - id: m01
+    status: cerrado
+    evidence: "Se reemplazó la búsqueda textual directa por el parseo de JUnit XML generado por pytest, verificando pruebas en subdirectorios anidados como tests/deep/test_x.py."
+    evidence_at: "sdd/gates.py:162"
+  - id: m02
+    status: parcial
+    evidence: "Todas las llamadas git de sdd/gates.py usan ahora -z y --no-renames y manejan espacios y caracteres no ASCII. Sin embargo, get_staged_files en sdd/enforcement.py sigue sin usar -z y falla con nombres no ASCII escapados por Git (F08)."
+    evidence_at: "sdd/enforcement.py:191"
+
+findings:
+  - id: F01
+    severity: blocker
+    title: "Cambio de contrato aprobado sin sdd amend válido en _check_contract_push"
+    evidence: "_check_contract_push solo comprueba si len(state.get('amendments') or []) <= len(before.get('amendments') or []). Reproducido en repo temporal: editar PHASE_1_CONTRACT.yaml, recalcular lock y fijar amendments como cadena 'x' o lista [{}] (sin approved_by, reason, phase, previous_lock ni locked_by) devuelve 'contract change: a human must approve it'. También se reprodujo borrar un historial legítimo de enmiendas sustituyéndolo por [{}, {}], y abandonar una fase LOCKED cambiando solo current_phase a 2 en STATE_SNAPSHOT.yaml para esquivar la comprobación de fase igual."
+    evidence_at: "sdd/gates.py:379"
+    references: "sdd/gates.py:370-381,427-430; sdd/state_machine/machine.py:157-172"
+    fix: "Validar que amendments en el nuevo estado sea una lista que conserve íntegro el prefijo exacto de before.amendments, que las entradas nuevas sean diccionarios válidos con phase igual a la fase actual, approved_by y reason no vacíos, timestamp y previous_lock igual a before.lock, exigir locked_by cuando llegue como LOCKED y bloquear el cambio de current_phase mientras la fase anterior siga abierta en la rama protegida."
+
+  - id: F02
+    severity: blocker
+    title: "Código nuevo puede entrar reutilizando el lock de una fase ya COMPLETED"
+    evidence: "StateMachine.transition a COMPLETED no limpia state.lock (machine.py:118-120), por lo que la rama protegida conserva lock junto a current_state: COMPLETED. En check_push (gates.py:436-445) nunca se comprueba que before.current_state siga abierto: reproducido en repo temporal modificando sdd/gates.py con un toque mínimo a STATE_SNAPSHOT.yaml manteniendo phase 1 en COMPLETED y logrando 'approved by external auditor' usando el contrato y las pruebas antiguas de la fase cerrada. Además, check_lock (gates.py:125) no exige lock en COMPLETED, por lo que reproducido otro PR con current_state: COMPLETED y lock: null también pasó check_push borrando el lock de la rama protegida."
+    evidence_at: "sdd/gates.py:436"
+    references: "sdd/gates.py:125,431-450; sdd/state_machine/machine.py:118-120"
+    fix: "Exigir en check_push para entregas completas que before.current_state pertenezca a los estados abiertos de fase (LOCKED, IMPLEMENTING o AUDITING) y rechazar cualquier entrega de código contra una fase ya COMPLETED hasta que se abra y bloquee una nueva fase. Además, impedir borrar o alterar el campo lock al transicionar o fusionar en COMPLETED."
+
+  - id: F03
+    severity: blocker
+    title: "Evasión de rutas protegidas y de fase abierta en la revisión ligera"
+    evidence: "Reproducido en tres variantes: (1) _check_light usa f.startswith(paths), por lo que con el propio AGENTS.yaml del repositorio (paths: ['docs/', 'README.md', 'CHANGELOG.md']) los archivos README.md.py y CHANGELOG.md.sh pasan revisión ligera; (2) con LIGHT_PATHS por defecto ('tests/'), tests/__init__.py pasa revisión ligera pese a ejecutarse durante la recolección de pytest al igual que conftest.py; (3) OPEN_STATES excluye DRAFT y REFINED, por lo que tras sdd amend y su merge en DRAFT se reprodujo un push de código en src/app.py aprobado por revisión ligera mientras la fase sigue abierta."
+    evidence_at: "sdd/gates.py:392"
+    references: "sdd/gates.py:23-27,384-395,432; AGENTS.yaml:12-13"
+    fix: "Distinguir coincidencias de directorio (terminadas en '/') de coincidencias exactas de archivo en paths y LIGHT_NEVER, bloquear cualquier __init__.py dentro de tests/ igual que conftest.py, y permitir la revisión ligera solo cuando no haya fase abierta (es decir, únicamente cuando before.current_state sea COMPLETED o no exista estado previo, excluyendo DRAFT y REFINED)."
+
+  - id: F04
+    severity: blocker
+    title: "Configuración servidor incompleta: falta exigir rama actualizada y fuente de checks"
+    evidence: "docs/GATES.md:52-55 instruye configurar el ruleset requiriendo sdd-tests, sdd-gate y sdd-human-approval, pero omite dos controles críticos de GitHub: (1) 'Require branches to be up to date before merging', sin el cual sdd-gate evalúa el BASE del momento en que corrió el workflow y GitHub permite fusionar tras avanzar master (por ejemplo tras bloquear un contrato o endurecer AGENTS.yaml) sin volver a ejecutar sdd-gate contra el nuevo master; (2) fijar 'GitHub Actions' como fuente esperada de cada check requerido y advertir que cualquier actor o token con permiso Workflows puede añadir un workflow pull_request con los mismos nombres de job (sdd-tests, sdd-gate, sdd-human-approval) y colisionar con el gate mientras sdd-human-approval espera aprobación."
+    evidence_at: "docs/GATES.md:52"
+    references: "docs/GATES.md:50-58; .github/workflows/sdd-gate.yml:44-56,74-80"
+    fix: "Documentar como obligatorios en docs/GATES.md activar 'Require branches to be up to date before merging' (o merge queue) y restringir la fuente esperada de los tres checks a GitHub Actions; además documentar la restricción sobre .github/workflows/** (push ruleset donde aplique o verificación explícita en el entorno de aprobación) para evitar colisiones de nombres de check."
+
+  - id: F05
+    severity: major
+    title: "_check_verdict_commits ignora commits de merge por --no-merges"
+    evidence: "_check_verdict_commits ejecuta git rev-list --no-merges span -- sdd/verdicts. Reproducido en repo temporal: un commit de merge M que modifica simultáneamente src/app.py y sdd/verdicts/PHASE_1.yaml seguido de un commit de veredicto final sobre M pasa _check_verdict_commits y check_push completos sin error."
+    evidence_at: "sdd/gates.py:360"
+    references: "sdd/gates.py:357-368"
+    fix: "Inspeccionar también commits de merge en el rango (comparando cada merge contra sus padres o prohibiendo merges maliciosos que introduzcan cambios simultáneos en sdd/verdicts/ y código) en lugar de excluirlos con --no-merges."
+
+  - id: F06
+    severity: major
+    title: "verdict_errors acepta evidence: null por conversión str(None)"
+    evidence: "En bad_evidence (sdd/gates.py:203), item.get('evidence', '') devuelve None cuando la clave existe con valor null en YAML, y str(None).strip() produce la cadena no vacía 'None'. Reproducido en repo temporal: un veredicto APPROVED con evidence: null tanto en requirements como en findings superó verdict_errors y check_push."
+    evidence_at: "sdd/gates.py:203"
+    references: "sdd/gates.py:201-226"
+    fix: "Verificar explícitamente que evidence sea una cadena (isinstance str) no vacía tras strip antes de aceptar el ítem, y aplicar la misma comprobación de cadena no vacía a justification en hallazgos major."
+
+  - id: F07
+    severity: major
+    title: "sdd-tests ejecuta código del PR bajo pull_request_target y alimenta sdd-junit.xml al gate"
+    evidence: "En .github/workflows/sdd-gate.yml, permissions: contents: read, persist-credentials: false, el rechazo de forks y la ausencia de secretos impiden que el PR robe secretos o escriba en el repositorio. Sin embargo, ejecutar pip install -e '.[dev]' y pytest sobre head.sha dentro de pull_request_target ocurre en el contexto de la rama base (compartiendo el ámbito de caché de la rama base) y el propio código del PR puede sobrescribir sdd-junit.xml (por ejemplo vía hook pytest_unconfigure) o alterar la configuración de cobertura en pyproject.toml para satisfacer el --junit consumido por sdd-gate."
+    evidence_at: ".github/workflows/sdd-gate.yml:26"
+    references: ".github/workflows/sdd-gate.yml:8-38,57-63; docs/GATES.md:72-73"
+    fix: "Separar la ejecución de pruebas no confiables del trigger pull_request_target o aislar la generación del reporte JUnit y la configuración de cobertura fuera del árbol editable del PR (por ejemplo usando workflow pull_request para las pruebas o pasando argumentos explícitos de cobertura y documentando el riesgo de caché en pull_request_target)."
+
+  - id: F08
+    severity: major
+    title: "get_staged_files omite -z y falla abierto, rompiendo check-patterns con nombres no ASCII"
+    evidence: "sdd/enforcement.py:191 ejecuta git diff --cached --name-only sin -z y devuelve lista vacía si git falla o falta (lo que hace que check_patterns --staged salga con código 0). Reproducido en repo temporal: con core.quotePath por defecto de Git, el implementer preparó sdd/artifacts/PHASE_1_SPEC_ñ.yaml y check-patterns --staged devolvió código 0 (evadiendo el patrón prohibido *SPEC*.yaml), mientras que el auditor preparando sdd/verdicts/año.yaml fue bloqueado falsamente. Además get_enforcement_mode (enforcement.py:127) mantiene denylist por defecto si otro repositorio omite enforcement.mode."
+    evidence_at: "sdd/enforcement.py:191"
+    references: "sdd/enforcement.py:121-133,183-202; sdd/cli/commands/check_patterns.py:103-105"
+    fix: "Usar git diff --cached --name-only -z en get_staged_files, propagar error en modo --staged cuando git falle o no esté disponible para fallar cerrado, y considerar strict_allowlist como modo por defecto seguro."
+
+  - id: F09
+    severity: minor
+    title: "Rodeo local del escalado al tercer rechazo y falta de comprobación de familia en REJECTED"
+    evidence: "En _check_return_to_builder (sdd/gates.py:302-315), tras dos rechazos contados y un tercer veredicto externo REJECTED bloqueado, reproducido en repo temporal que crear un commit trivial vuelve obsoleto PHASE_1.yaml y una auditoría local REJECTED sobre ese commit entra por las líneas 311-314 permitiendo volver a IMPLEMENTING sin --approved-by. Además rejected_commit (gates.py:290-299) no verifica que auditor_model sea de otra familia que implementer."
+    evidence_at: "sdd/gates.py:311"
+    references: "sdd/gates.py:290-315; sdd/state_machine/machine.py:109-113"
+    fix: "Bloquear el retorno automático si el número de rechazos externos acumulados ya alcanzó o alcanza MAX_ROUNDS aunque exista una auditoría local fallida, y comprobar diferencia de familia también en rejected_commit."
+
+  - id: F10
+    severity: minor
+    title: "is_bookkeeping permite borrar veredictos y subir YAML arbitrarios en sdd/verdicts/"
+    evidence: "Reproducido en repo temporal: borrar sdd/verdicts/PHASE_1.yaml hace que read(path) sea None y pase is_bookkeeping como 'bookkeeping only'; añadir un archivo sdd/verdicts/arbitrary_note.yaml con cualquier mapeo YAML (sin estructura de veredicto) también pasa como 'bookkeeping only'. En sdd/handoffs/ solo se comprueba la extensión sin comprobar enlaces simbólicos."
+    evidence_at: "sdd/gates.py:242"
+    references: "sdd/gates.py:238-245,423-425"
+    fix: "No clasificar como bookkeeping el borrado de archivos de veredicto existentes, validar que cualquier nuevo archivo en sdd/verdicts/*.yaml tenga estructura mínima de veredicto y rechazar entradas que no sean archivos regulares en sdd/handoffs/."
+
+  - id: F11
+    severity: minor
+    title: "Casos borde en pruebas parametrizadas con skip parcial y sdd audit --phase"
+    evidence: "Reproducido con pytest real: en passed_tests (sdd/gates.py:172-180), una prueba parametrizada donde un caso pasa y otro llama pytest.skip() aparece en el conjunto passed porque 'skipped' no se agrega a failed. Además sdd audit --phase N (sdd/cli/commands/audit.py:301) valida check_lock contra machine._state.current_phase en lugar de audit_phase."
+    evidence_at: "sdd/gates.py:178"
+    references: "sdd/gates.py:162-180; sdd/cli/commands/audit.py:249,300-306"
+    fix: "Tratar cualquier caso skipped dentro de una prueba parametrizada como no aprobada para esa función de aceptación, y verificar en sdd audit que audit_phase coincida con current_phase o comprobar el bloqueo de la fase solicitada."
+
+  - id: F12
+    severity: minor
+    title: "Fricción humana innecesaria en PRs de registro y punto ciego en el resumen del gate"
+    evidence: "sdd-gate.yml ejecuta sdd-tests completo (--cov-fail-under=85) y exige aprobación manual en sdd-human-approval incluso en PRs de solo bookkeeping, y cada PR exige dos acciones humanas separadas (aprobar el entorno y luego pulsar Merge: cuatro clics por fase frente a 'two human clicks per phase' en docs/GATES.md:3). Además el resumen 'Before you approve' (sdd-gate.yml:68) lista solo sdd/artifacts, sdd/verdicts, AGENTS.yaml y .github, omitiendo cambios en sdd/gates.py o pyproject.toml."
+    evidence_at: ".github/workflows/sdd-gate.yml:68"
+    references: ".github/workflows/sdd-gate.yml:34,64-80; docs/GATES.md:3-9"
+    fix: "Ajustar docs/GATES.md para reflejar los clics reales del entorno protegido (o consolidar la aprobación si el token del agente no tiene permiso de merge), e incluir sdd/ y pyproject.toml en el git diff --stat del resumen previo a la aprobación humana."
+
+regression_and_test_review:
+  conclusion: "Las regresiones de pruebas señaladas en la ronda 1 (debilitamiento a DRAFT en test_audit_command.py, fixture solo-criterio en conftest.py y pérdida de la aserción de completed_phases) fueron corregidas. Sin embargo, persisten pruebas nuevas que no cubren las variantes adversariales clave."
+  observations:
+    - "tests/test_gates.py:294-304 (test_light_paths_come_from_the_protected_branch): fija AGENTS.yaml en base pero no lo modifica en head para probar precedencia real de base sobre head ni prueba tampering de model_families en head."
+    - "tests/test_gates.py:251-262 (test_unlocking_by_editing_the_state_is_blocked_but_amend_passes): solo prueba amendments ausente, no cadenas/diccionarios vacíos ni sobrescritura del historial previo (F01)."
+    - "tests/test_gates.py:307-312 (test_verdict_and_code_in_one_commit_are_blocked): solo prueba un commit lineal y no un commit de merge (F05)."
+    - "tests/test_gates.py:366-377 (test_role_permissions_in_this_repo): usa --files en lugar de --staged con nombres no ASCII, por lo que no detectó el fallo de get_staged_files (F08)."
+    - "tests/test_audit_command.py y tests/conftest.py:105-116: la mayoría de pruebas de sdd audit siguen simulando subprocess.run con fake_junit; la ejecución real de pytest queda cubierta solo de forma unitaria en tests/test_gates.py:325-337."
+
+recommendation: "No integrar c8edfa50216abd594494ab1212fe63bc2c1d5531 en master. Corregir los 4 bloqueantes (F01-F04) y los 4 mayores (F05-F08) con pruebas de regresión adversariales antes de una ronda 3."
