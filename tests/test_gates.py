@@ -216,3 +216,15 @@ def test_amend_command(project, monkeypatch):
     args = ["amend", "--approved-by", "Oscar", "--reason"]
     assert runner.invoke(app, args + [" "]).exit_code == 1
     assert runner.invoke(app, args + ["wrong requirement"]).exit_code == 0
+
+
+@pytest.mark.parametrize("builder,auditor", [
+    ("codex", "claude-opus"),
+    ("gemini-3", "codex"),
+    ("claude-code", "codex"),
+    ("claude-code", "gemini-3"),
+])
+def test_any_builder_can_be_audited_by_another_family(project, builder, auditor):
+    approve(project, build(project, builder=builder), auditor=auditor)
+    machine(project).transition("COMPLETED", "auditor")
+    assert machine(project).get_state()["current_state"] == "COMPLETED"

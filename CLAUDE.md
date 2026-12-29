@@ -7,8 +7,14 @@
 
 ---
 
-> **`docs/GATES.md` prevails over this file** on approvals (human only for contract and merge),
-> the auditor's model family (never the implementer's) and coverage (85%).
+> **`docs/GATES.md` prevails over this file** on approvals (human only for contract and merge)
+> and coverage (85%).
+>
+> **Roles are not tied to a tool.** Claude Code, Codex, Antigravity or any other agent can
+> build or audit. This file's title and examples do not assign your role: the human does.
+> The auditor must use a different model family than the builder. Declare the **model**
+> (`--executor opus`, `gpt`, `gemini`), not the tool: one tool can run several families.
+> To audit, follow `sdd/skills/sdd-auditor/SKILL.md`. See `docs/GATES.md`.
 
 ## I. Role Definition
 
