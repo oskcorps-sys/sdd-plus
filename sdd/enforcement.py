@@ -224,6 +224,13 @@ def generate_hook_script() -> str:
     return _HOOK_TEMPLATE
 
 
+PUSH_HOOK_MARKER = "# SDD+ pre-push hook"
+_PUSH_HOOK = f"""#!/bin/sh
+{PUSH_HOOK_MARKER}
+exec sdd gate --pre-push
+"""
+
+
 def install_hook(role: str, repo_root: Path | None = None) -> dict:
     """Install the SDD pre-commit hook into *repo_root*/.git/hooks/.
 
@@ -271,6 +278,17 @@ def install_hook(role: str, repo_root: Path | None = None) -> dict:
         hook_path.chmod(hook_path.stat().st_mode | 0o111)
     except (AttributeError, NotImplementedError):
         pass  # Windows — git for Windows uses sh.exe regardless
+
+    # pre-push: block unaudited changes from entering main/master.
+    # A foreign pre-push hook is backed up, like pre-commit.
+    push_hook = hooks_dir / "pre-push"
+    if push_hook.exists() and PUSH_HOOK_MARKER not in push_hook.read_text(encoding="utf-8"):
+        (hooks_dir / "pre-push.pre-sdd").write_bytes(push_hook.read_bytes())
+    push_hook.write_text(_PUSH_HOOK, encoding="utf-8")
+    try:
+        push_hook.chmod(push_hook.stat().st_mode | 0o111)
+    except (AttributeError, NotImplementedError):
+        pass
 
     # Write .sdd-role
     role_file = root / ".sdd-role"

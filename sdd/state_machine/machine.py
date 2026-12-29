@@ -6,6 +6,7 @@ from datetime import datetime, UTC
 from pathlib import Path
 from typing import Optional, Dict, Any
 
+from sdd import gates
 from sdd.schemas.state import StateSnapshotSchema
 from sdd.state_machine.transitions import (
     is_transition_allowed,
@@ -61,7 +62,8 @@ class StateMachine:
             "locked_at": self._state.locked_at.isoformat() if self._state.locked_at else None,
         }
 
-    def transition(self, to_state: str, role: str) -> Dict[str, Any]:
+    def transition(self, to_state: str, role: str, executor: Optional[str] = None,
+                   approved_by: Optional[str] = None) -> Dict[str, Any]:
         """
         Attempt a state transition.
 
@@ -91,8 +93,21 @@ class StateMachine:
         if not is_allowed:
             raise TransitionError(from_state, to_state, role, allowed_roles)
 
+        state_path = Path(self.state_file).resolve()
+        in_project = state_path.parent.name == "artifacts"
+        root = state_path.parents[2] if in_project else state_path.parent
+        snapshot = self._state.model_dump(mode="json")
+        gates.check_transition(root, snapshot, to_state, executor, approved_by)
+
         # Perform transition
         old_state = from_state
+        if to_state == "LOCKED":
+            self._state.lock = gates.fingerprint(gates.disk_reader(root), self._state.current_phase)
+            self._state.locked_by = approved_by
+        if to_state == "AUDITING":
+            self._state.implementer = executor
+        if from_state == "AUDITING" and to_state == "IMPLEMENTING":
+            self._state.rounds = getattr(self._state, "rounds", 0) + 1
         self._state.current_state = to_state
         self._state.last_updated = datetime.now(UTC)
 
@@ -122,6 +137,7 @@ class StateMachine:
         self._state.current_phase = next_phase
         self._state.current_state = "DRAFT"
         self._state.locked_at = None
+        self._clear_lock()
         self._state.last_updated = datetime.now(UTC)
         self._save_state()
         return {
@@ -129,6 +145,28 @@ class StateMachine:
             "new_phase": next_phase,
             "timestamp": self._state.last_updated.isoformat(),
         }
+
+    def _clear_lock(self) -> None:
+        self._state.lock = None
+        self._state.implementer = None
+        self._state.rounds = 0
+
+    def amend(self, approved_by: str, reason: str) -> None:
+        """Human-approved contract change: unlock, record it, restart."""
+        if not approved_by.strip() or not reason.strip():
+            raise ValueError("amend needs a human name and a reason")
+        history = list(getattr(self._state, "amendments", []))
+        history.append({
+            "phase": self._state.current_phase, "approved_by": approved_by,
+            "reason": reason, "at": datetime.now(UTC).isoformat(),
+            "previous_lock": getattr(self._state, "lock", None),
+        })
+        self._state.amendments = history
+        self._clear_lock()
+        self._state.locked_at = None
+        self._state.current_state = "DRAFT"
+        self._state.last_updated = datetime.now(UTC)
+        self._save_state()
 
     def force_reset_to_draft(self, role: str) -> Dict[str, Any]:
         """

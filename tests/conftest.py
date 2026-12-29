@@ -87,3 +87,25 @@ def sample_state() -> Dict[str, Any]:
             }
         ],
     }
+
+
+def seed_artifacts(root: Path, phase: int = 1) -> None:
+    """Minimal usable SPEC and CONTRACT. The audit now fails without them."""
+    art = root / "sdd" / "artifacts"
+    art.mkdir(parents=True, exist_ok=True)
+    (art / f"PHASE_{phase}_SPEC.yaml").write_text("scope:\n  included: []\n", encoding="utf-8")
+    (art / f"PHASE_{phase}_CONTRACT.yaml").write_text(
+        "acceptance_tests:\n  - name: seeded\n    kind: criterion\n", encoding="utf-8"
+    )
+
+
+def seed_lock(state_path: str, phase: int = 1) -> None:
+    """Seed artifacts and record their fingerprint, as LOCKED would."""
+    from sdd import gates
+
+    state_file = Path(state_path)
+    root = state_file.parents[2] if state_file.parent.name == "artifacts" else state_file.parent
+    seed_artifacts(root, phase)
+    data = yaml.safe_load(state_file.read_text(encoding="utf-8"))
+    data["lock"] = gates.fingerprint(gates.disk_reader(root), phase)
+    state_file.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")

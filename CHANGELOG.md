@@ -2,6 +2,16 @@
 
 All notable changes to SDD+ are documented here.
 
+## [Unreleased]
+
+### Changed (breaking)
+- `sdd audit` rejects a missing or unreadable SPEC/CONTRACT, or a contract without acceptance tests.
+- LOCKED requires `--approved-by`; AUDITING requires `--executor` with a known model.
+- COMPLETED requires an APPROVED audit and an APPROVED verdict from another model family.
+
+### Added
+- Contract fingerprint, `sdd amend`, `sdd gate`, pre-push hook, 3-round cap, light review.
+
 ## [0.4.0] - 2026-06-08
 
 Release hardening after PR #5, PR #6, and PR #7.

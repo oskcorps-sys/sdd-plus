@@ -19,6 +19,7 @@ from datetime import datetime, UTC
 from pathlib import Path
 from typing import Optional
 
+from sdd import gates
 from sdd.state_machine.machine import StateMachine
 
 app = typer.Typer()
@@ -66,13 +67,15 @@ def _check_spec_conformance(phase: int) -> tuple[bool, list[str]]:
     """
     spec_path = Path(f"sdd/artifacts/PHASE_{phase}_SPEC.yaml")
     if not spec_path.exists():
-        return True, []
+        return False, [str(spec_path.as_posix())]
 
     try:
         with open(spec_path, "r", encoding="utf-8") as f:
             spec_data = yaml.safe_load(f) or {}
     except Exception:
-        return True, []  # fail-open: missing/corrupt spec is a different concern
+        return False, [f"{spec_path.as_posix()} (unreadable)"]
+    if not isinstance(spec_data, dict) or not spec_data:
+        return False, [f"{spec_path.as_posix()} (empty)"]
 
     scope = spec_data.get("scope", {})
     included = scope.get("included", []) if isinstance(scope, dict) else []
@@ -112,15 +115,17 @@ def _check_contract_conformance(phase: int) -> tuple[bool, list[str]]:
     """
     contract_path = Path(f"sdd/artifacts/PHASE_{phase}_CONTRACT.yaml")
     if not contract_path.exists():
-        return True, []
+        return False, [f"{contract_path.as_posix()} (missing)"]
 
     try:
         with open(contract_path, "r", encoding="utf-8") as f:
             contract_data = yaml.safe_load(f) or {}
     except Exception:
-        return True, []
+        return False, [f"{contract_path.as_posix()} (unreadable)"]
 
-    acceptance_tests = contract_data.get("acceptance_tests", [])
+    acceptance_tests = (contract_data or {}).get("acceptance_tests") if isinstance(contract_data, dict) else None
+    if not acceptance_tests:
+        return False, ["CONTRACT has no acceptance_tests"]
     test_names = _collect_test_names()
 
     missing: list[str] = []
@@ -134,6 +139,13 @@ def _check_contract_conformance(phase: int) -> tuple[bool, list[str]]:
             missing.append(name)
 
     return (len(missing) == 0), missing
+
+
+def _head_commit() -> Optional[str]:
+    from sdd.git_integration import is_git_repo
+    if not is_git_repo(Path.cwd()):
+        return None
+    return (gates._git(Path.cwd(), "rev-parse", "HEAD") or "").strip() or None
 
 
 def _write_audit_file(audit_file: Path, audit_data: dict) -> None:
@@ -308,9 +320,19 @@ def audit(
             "description": f"Missing acceptance tests: {', '.join(missing_tests[:5])}",
         })
 
+    # Step 5: the locked contract is untouched
+    try:
+        gates.check_lock(gates.disk_reader(Path.cwd()), machine._state.model_dump(mode="json"))
+        lock_pass = True
+    except gates.GateError as exc:
+        lock_pass = False
+        findings.append({"severity": "HIGH", "description": str(exc)})
+    steps["contract_lock"] = {"passed": lock_pass}
+
     # Verdict + artifact
     verdict = "APPROVED" if (
-        tests_pass
+        lock_pass
+        and tests_pass
         and coverage_pass
         and spec_pass
         and contract_pass
@@ -321,6 +343,7 @@ def audit(
         "timestamp": datetime.now(UTC).isoformat(),
         "auditor": role,
         "executor": executor,
+        "commit": _head_commit(),
         "verdict": verdict,
         "steps": steps,
         "findings": findings,

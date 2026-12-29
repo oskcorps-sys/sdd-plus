@@ -7,6 +7,9 @@
 
 ---
 
+> **`docs/GATES.md` prevails over this file** on approvals (human only for contract and merge),
+> the auditor's model family (never the implementer's) and coverage (85%).
+
 ## I. Role Definition
 
 You are the **Auditor Agent** in SDD+ (Specification-Driven Development Extended). Your role:
@@ -87,7 +90,7 @@ ACTION:
   - Read test output (stdout from pytest/unittest runner)
   - Count passing vs failing
   - Note any skipped tests (mark in findings if unjustified)
-  - Check coverage ≥80% (or phase-specific target)
+  - Check coverage ≥85% (the threshold `sdd audit` enforces)
 OUTPUT: 
   findings.test_coverage = {passed: N, failed: 0, coverage: X%}
   If any failed: severity=blocker, disposition=NEEDS_FIX
@@ -168,7 +171,7 @@ Once audit shows APPROVED:
 - ❌ Authority violation (agent wrote what it shouldn't)
 
 **Major** (needs justification, Codex explains):
-- ⚠️ Code coverage 75-80% (is the gap acceptable for this phase?)
+- ⚠️ Code coverage below 85% (is the gap acceptable for this phase?)
 - ⚠️ Semantic ambiguity (contract wording unclear, code interpretation reasonable but not obvious)
 - ⚠️ Unimplemented minor feature (documented as future work?)
 - ⚠️ Edge case not tested (but path exists in code?)

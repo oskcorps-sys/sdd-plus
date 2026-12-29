@@ -1,6 +1,8 @@
 """Tests for state machine."""
 
 import pytest
+from sdd.gates import GateError
+from tests.conftest import seed_lock
 import tempfile
 import yaml
 from pathlib import Path
@@ -171,11 +173,13 @@ class TestStateMachine:
             with open(state_file, "w") as f:
                 yaml.dump(state_data, f)
 
+            seed_lock(state_file)
             machine = StateMachine(state_file)
-            machine.transition("COMPLETED", "auditor")
+            # No APPROVED audit on disk: the gate must hold.
+            with pytest.raises(GateError):
+                machine.transition("COMPLETED", "auditor")
 
-            state = machine.get_state()
-            assert 1 in state["completed_phases"]
+            assert machine.get_state()["current_state"] == "AUDITING"
 
     def test_state_machine_atomic_write(self):
         """Test state persists atomically."""

@@ -5,6 +5,7 @@ from datetime import datetime, UTC, timedelta
 from pathlib import Path
 
 import pytest
+from tests.conftest import seed_lock
 from typer.testing import CliRunner
 
 from sdd.cli.main import app
@@ -117,6 +118,7 @@ class TestTransitionCommandEmitsTelemetry:
             yaml.dump(state_data, f)
 
         monkeypatch.setattr("sdd.state_machine.machine.StateMachine.STATE_FILE", state_path)
+        seed_lock(state_path, 5)
         monkeypatch.setenv("SDD_METRICS_ROOT", str(tmp_path / "metrics"))
         monkeypatch.chdir(tmp_path)
 
@@ -155,6 +157,7 @@ class TestAuditCommandEmitsTelemetry:
             yaml.dump(state_data, f)
 
         monkeypatch.setattr("sdd.state_machine.machine.StateMachine.STATE_FILE", state_path)
+        seed_lock(state_path, 1)
         monkeypatch.setenv("SDD_METRICS_ROOT", str(tmp_path / "metrics"))
         monkeypatch.chdir(tmp_path)
 
@@ -224,6 +227,7 @@ def test_transition_command_emits_event(tmp_path, monkeypatch):
     with open(state_path, "w", encoding="utf-8") as f:
         yaml.dump(state_data, f)
     monkeypatch.setattr("sdd.state_machine.machine.StateMachine.STATE_FILE", state_path)
+    seed_lock(state_path, 5)
     metrics_dir = tmp_path / "metrics"
     monkeypatch.setenv("SDD_METRICS_ROOT", str(metrics_dir))
     monkeypatch.chdir(tmp_path)
@@ -263,6 +267,7 @@ def test_audit_command_emits_event(tmp_path, monkeypatch):
         return mock_result
 
     monkeypatch.setattr("subprocess.run", mock_run)
+    seed_lock(state_path)
 
     result = runner.invoke(app, ["audit", "--role", "auditor", "--phase", "1", "--auto-approve"])
     assert result.exit_code == 0

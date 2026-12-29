@@ -10,11 +10,13 @@ from unittest.mock import MagicMock, patch
 from typer.testing import CliRunner
 
 from sdd.cli.main import app
+from tests.conftest import seed_artifacts
 
 runner = CliRunner()
 
 
-def _create_state_file(path, state="AUDITING", phase=1):
+def _create_state_file(path, state="DRAFT", phase=1):
+    seed_artifacts(Path(path).parents[2], phase)
     data = {
         "phase": phase,
         "created_at": datetime.now(UTC).isoformat(),
@@ -37,7 +39,7 @@ class TestAuditCommand:
     def test_audit_command_passes(self, monkeypatch, tmp_path):
         """acceptance: test_audit_command_passes"""
         state_path = str(tmp_path / "sdd" / "artifacts" / "STATE_SNAPSHOT.yaml")
-        _create_state_file(state_path, state="AUDITING", phase=1)
+        _create_state_file(state_path, state="DRAFT", phase=1)
         monkeypatch.setattr("sdd.state_machine.machine.StateMachine.STATE_FILE", state_path)
         monkeypatch.chdir(tmp_path)
 
@@ -71,7 +73,7 @@ class TestAuditCommand:
     def test_audit_command_fails(self, monkeypatch, tmp_path):
         """acceptance: test_audit_command_fails"""
         state_path = str(tmp_path / "sdd" / "artifacts" / "STATE_SNAPSHOT.yaml")
-        _create_state_file(state_path, state="AUDITING", phase=1)
+        _create_state_file(state_path, state="DRAFT", phase=1)
         monkeypatch.setattr("sdd.state_machine.machine.StateMachine.STATE_FILE", state_path)
         monkeypatch.chdir(tmp_path)
 
@@ -101,7 +103,7 @@ class TestAuditCommand:
 
     def test_audit_auto_approve(self, monkeypatch, tmp_path):
         state_path = str(tmp_path / "sdd" / "artifacts" / "STATE_SNAPSHOT.yaml")
-        _create_state_file(state_path, state="AUDITING", phase=1)
+        _create_state_file(state_path, state="DRAFT", phase=1)
         monkeypatch.setattr("sdd.state_machine.machine.StateMachine.STATE_FILE", state_path)
         monkeypatch.chdir(tmp_path)
 
@@ -131,7 +133,7 @@ class TestAuditCommand:
 
     def test_audit_spec_conformance_missing_files(self, monkeypatch, tmp_path):
         state_path = str(tmp_path / "sdd" / "artifacts" / "STATE_SNAPSHOT.yaml")
-        _create_state_file(state_path, state="AUDITING", phase=1)
+        _create_state_file(state_path, state="DRAFT", phase=1)
         monkeypatch.setattr("sdd.state_machine.machine.StateMachine.STATE_FILE", state_path)
         monkeypatch.chdir(tmp_path)
 
@@ -166,7 +168,7 @@ class TestAuditCommand:
 
     def test_audit_rejects_missing_spec_deliverables(self, monkeypatch, tmp_path):
         state_path = str(tmp_path / "sdd" / "artifacts" / "STATE_SNAPSHOT.yaml")
-        _create_state_file(state_path, state="AUDITING", phase=1)
+        _create_state_file(state_path, state="DRAFT", phase=1)
         monkeypatch.setattr("sdd.state_machine.machine.StateMachine.STATE_FILE", state_path)
         monkeypatch.chdir(tmp_path)
 
@@ -204,7 +206,7 @@ class TestAuditCommand:
 
     def test_audit_contract_conformance_missing_tests(self, monkeypatch, tmp_path):
         state_path = str(tmp_path / "sdd" / "artifacts" / "STATE_SNAPSHOT.yaml")
-        _create_state_file(state_path, state="AUDITING", phase=1)
+        _create_state_file(state_path, state="DRAFT", phase=1)
         monkeypatch.setattr("sdd.state_machine.machine.StateMachine.STATE_FILE", state_path)
         monkeypatch.chdir(tmp_path)
 
@@ -248,7 +250,7 @@ class TestAuditCommand:
 
     def test_audit_rejects_missing_contract_acceptance_tests(self, monkeypatch, tmp_path):
         state_path = str(tmp_path / "sdd" / "artifacts" / "STATE_SNAPSHOT.yaml")
-        _create_state_file(state_path, state="AUDITING", phase=1)
+        _create_state_file(state_path, state="DRAFT", phase=1)
         monkeypatch.setattr("sdd.state_machine.machine.StateMachine.STATE_FILE", state_path)
         monkeypatch.chdir(tmp_path)
 
@@ -288,7 +290,7 @@ class TestAuditCommand:
 
     def test_audit_approval_requires_all_gates(self, monkeypatch, tmp_path):
         state_path = str(tmp_path / "sdd" / "artifacts" / "STATE_SNAPSHOT.yaml")
-        _create_state_file(state_path, state="AUDITING", phase=1)
+        _create_state_file(state_path, state="DRAFT", phase=1)
         monkeypatch.setattr("sdd.state_machine.machine.StateMachine.STATE_FILE", state_path)
         monkeypatch.chdir(tmp_path)
 
@@ -339,7 +341,7 @@ class TestAuditCommand:
     def test_audit_skips_criterion_kind_acceptance_tests(self, monkeypatch, tmp_path):
         """acceptance_tests entries with kind: criterion should not be flagged as missing functions."""
         state_path = str(tmp_path / "sdd" / "artifacts" / "STATE_SNAPSHOT.yaml")
-        _create_state_file(state_path, state="AUDITING", phase=1)
+        _create_state_file(state_path, state="DRAFT", phase=1)
         monkeypatch.setattr("sdd.state_machine.machine.StateMachine.STATE_FILE", state_path)
         monkeypatch.chdir(tmp_path)
 
@@ -384,7 +386,7 @@ class TestAuditCommand:
     def test_audit_unicode_round_trip_in_spec(self, monkeypatch, tmp_path):
         """SPEC.yaml with em-dash separator should be parsed correctly when files exist."""
         state_path = str(tmp_path / "sdd" / "artifacts" / "STATE_SNAPSHOT.yaml")
-        _create_state_file(state_path, state="AUDITING", phase=1)
+        _create_state_file(state_path, state="DRAFT", phase=1)
         monkeypatch.setattr("sdd.state_machine.machine.StateMachine.STATE_FILE", state_path)
         monkeypatch.chdir(tmp_path)
 
@@ -421,7 +423,7 @@ class TestAuditCommand:
 
     def test_audit_low_coverage_rejected(self, monkeypatch, tmp_path):  # noqa: D102
         state_path = str(tmp_path / "sdd" / "artifacts" / "STATE_SNAPSHOT.yaml")
-        _create_state_file(state_path, state="AUDITING", phase=1)
+        _create_state_file(state_path, state="DRAFT", phase=1)
         monkeypatch.setattr("sdd.state_machine.machine.StateMachine.STATE_FILE", state_path)
         monkeypatch.chdir(tmp_path)
 
@@ -461,7 +463,7 @@ def test_audit_git_flag_commits(monkeypatch, tmp_path):
     """sdd audit --git stages and commits AUDIT.yaml when verdict is APPROVED."""
     _init_git_repo(tmp_path)
     state_path = str(tmp_path / "sdd" / "artifacts" / "STATE_SNAPSHOT.yaml")
-    _create_state_file(state_path, state="AUDITING", phase=1)
+    _create_state_file(state_path, state="DRAFT", phase=1)
     monkeypatch.setattr("sdd.state_machine.machine.StateMachine.STATE_FILE", state_path)
     monkeypatch.chdir(tmp_path)
 
@@ -624,7 +626,7 @@ class TestAuditGithubFlag:
 
     def test_github_flag_creates_pr_on_approved(self, monkeypatch, tmp_path):
         state_path = str(tmp_path / "sdd" / "artifacts" / "STATE_SNAPSHOT.yaml")
-        _create_state_file(state_path, state="AUDITING", phase=8)
+        _create_state_file(state_path, state="DRAFT", phase=8)
         monkeypatch.setattr("sdd.state_machine.machine.StateMachine.STATE_FILE", state_path)
         monkeypatch.chdir(tmp_path)
 
@@ -656,7 +658,7 @@ class TestAuditGithubFlag:
 
     def test_github_flag_skipped_when_no_config(self, monkeypatch, tmp_path):
         state_path = str(tmp_path / "sdd" / "artifacts" / "STATE_SNAPSHOT.yaml")
-        _create_state_file(state_path, state="AUDITING", phase=8)
+        _create_state_file(state_path, state="DRAFT", phase=8)
         monkeypatch.setattr("sdd.state_machine.machine.StateMachine.STATE_FILE", state_path)
         monkeypatch.chdir(tmp_path)
         # No AGENTS.yaml — no github_integration config
@@ -676,7 +678,7 @@ class TestAuditGithubFlag:
 
     def test_github_flag_skipped_on_rejected(self, monkeypatch, tmp_path):
         state_path = str(tmp_path / "sdd" / "artifacts" / "STATE_SNAPSHOT.yaml")
-        _create_state_file(state_path, state="AUDITING", phase=8)
+        _create_state_file(state_path, state="DRAFT", phase=8)
         monkeypatch.setattr("sdd.state_machine.machine.StateMachine.STATE_FILE", state_path)
         monkeypatch.chdir(tmp_path)
 

@@ -15,10 +15,11 @@ roles:
     allowed_file_patterns:
       - "src/**/*"
       - "tests/**/*"
-      - "sdd/artifacts/CONTRACT*.yaml"
+      - "sdd/artifacts/*CONTRACT*.yaml"
     forbidden_file_patterns:
       - "sdd/artifacts/*SPEC*.yaml"
       - "sdd/artifacts/*AUDIT*.yaml"
+      - "sdd/verdicts/**/*"
       - "AGENTS.yaml"
     constraints:
       - "Cannot modify SPEC or AUDIT artifacts"
@@ -34,8 +35,9 @@ roles:
       - "AUDITING->IMPLEMENTING"
       - "*->DRAFT"
     allowed_file_patterns:
-      - "sdd/artifacts/SPEC*.yaml"
-      - "sdd/artifacts/AUDIT*.yaml"
+      - "sdd/artifacts/*SPEC*.yaml"
+      - "sdd/artifacts/*AUDIT*.yaml"
+      - "sdd/verdicts/**/*"
       - "sdd/handoffs/**/*"
       - "AGENTS.yaml"
     forbidden_file_patterns:
