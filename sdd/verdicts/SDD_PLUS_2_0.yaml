@@ -1,0 +1,161 @@
+commit: "650c23a59a2f68bce9d6fd653972f46ab1450526"
+auditor_model: "Codex · GPT-6 · OpenAI"
+tier: full
+verdict: REJECTED
+tests_run: true
+repository: https://github.com/oskcorps-sys/sdd-plus
+branch: sdd-plus-2.0
+base_commit: "17549ccc9cd3e07e67da6f7a23dce5d0958c1dcb"
+builder_model: Claude (Anthropic)
+files_changed: 23
+git_status_after_audit: limpio
+test_results:
+  python: "3.14.5"
+  passed: 359
+  warnings: 4
+  limitations: Python 3.13 no estaba disponible. Se usaron las dependencias existentes sin instalar paquetes ni generar informes de cobertura. Los casos adversariales se evaluaron por inspección del código, sin modificarlo ni crear pruebas adicionales.
+summary: Hay controles útiles de vigencia del commit, archivos ausentes, huellas y estructura de veredictos. El constructor aún puede modificar las condiciones y evidencias que determinan su aprobación. Las 359 pruebas aprobadas no demuestran los ocho requisitos.
+counts: {blocker: 6, major: 4, minor: 2}
+requirements:
+  - id: "La auditoría falla si falta el SPEC o el CONTRACT, o si no hay pruebas de aceptación."
+    met: false
+    result: Parcial
+    evidence: "Se rechazan archivos ausentes y listas vacías, pero se omiten entradas sin prueba ejecutable. M01."
+    evidence_at: sdd/cli/commands/audit.py:127
+  - id: "Un contrato bloqueado no se puede cambiar sin sdd amend con aprobación humana."
+    met: false
+    result: Incumplido
+    evidence: "La huella es editable y el nombre del aprobador no se autentica. B01 y B02."
+    evidence_at: sdd/gates.py:102
+  - id: "No se llega a COMPLETED sin auditoría APPROVED y veredicto APPROVED de otra familia de modelo, sobre el código actual."
+    met: false
+    result: Incumplido
+    evidence: "Se comprueba vigencia, pero los dos documentos y las identidades son autodeclarados. B03 y M03."
+    evidence_at: sdd/gates.py:230
+  - id: "No entra código sin auditar a main/master."
+    met: false
+    result: Incumplido
+    evidence: "El gate admite el veredicto externo sin comprobar la auditoría automática. B04 y M04."
+    evidence_at: sdd/gates.py:263
+  - id: "La revisión ligera nunca cubre contrato, estado ni los propios candados."
+    met: false
+    result: Incumplido
+    evidence: "La protección de rutas omite componentes del control. B05."
+    evidence_at: sdd/gates.py:22
+  - id: "Tres rondas rechazadas escalan al humano."
+    met: false
+    result: Parcial
+    evidence: "Se cuentan transiciones y se bloquea el siguiente regreso sin exigir rechazos registrados. M02."
+    evidence_at: sdd/gates.py:228
+  - id: "El auditor no escribe código."
+    met: false
+    result: Incumplido
+    evidence: "El modo predeterminado permite modificar implementación en sdd/. B06."
+    evidence_at: AGENTS.yaml:44
+  - id: "Agnóstico: cualquier herramienta puede construir o auditar; solo importa que el modelo auditor sea de otra familia."
+    met: false
+    result: Parcial
+    evidence: "Se admiten combinaciones de familias conocidas, pero la tabla es fija y las identidades declaradas. M03."
+    evidence_at: sdd/gates.py:47
+findings:
+  - severity: blocker
+    id: B01
+    title: "Contrato y huella modificables conjuntamente"
+    evidence: "La huella de STATE_SNAPSHOT.yaml y el contrato son editables juntos. El estado declarado determina si la huella es obligatoria. La excepción de borradores admite cambios en sdd/artifacts/, incluido el estado. Falta una comparación con una referencia previa confiable."
+    evidence_at: sdd/gates.py:102
+    references: "sdd/gates.py:99-111,249-270"
+    fix: "Proteger la referencia del último bloqueo autorizado y comprobar cada cambio contra ella y su historial de enmiendas."
+  - severity: blocker
+    id: B02
+    title: "Aprobación humana autodeclarada"
+    evidence: "Se exige texto en el nombre y el motivo de la enmienda. Cualquier agente puede atribuir la aprobación a OZ sin acreditar identidad, autorización ni participación."
+    evidence_at: sdd/state_machine/machine.py:156
+    references: "sdd/cli/commands/gate.py:42-52, sdd/state_machine/machine.py:154-169, sdd/gates.py:216-222"
+    fix: "Vincular la autorización al cambio y a una identidad humana autenticada. Conservar un registro independiente verificable."
+  - severity: blocker
+    id: B03
+    title: "Veredicto externo y auditoría sin autenticidad"
+    evidence: "Se comprueban estructura, referencias y familia declarada. La auditoría automática se acepta por resultado y commit. La fixture approve construye ambos documentos directamente y satisface los controles sin demostrar que se ejecutó la auditoría."
+    evidence_at: sdd/gates.py:232
+    references: "sdd/gates.py:120-165,187-204,230-246, tests/test_gates.py:69-80"
+    fix: "Exigir resultados de ejecutores independientes autenticados vinculados al commit, contrato, fase e identidad del auditor."
+  - severity: blocker
+    id: B04
+    title: "Entrada a main/master sin auditoría automática obligatoria"
+    evidence: "check_push acepta el veredicto completo sin exigir PHASE_*_AUDIT.yaml aprobado. El hook es local. El workflow de master ejecuta pruebas y cobertura sin exigir el nuevo gate. No pude verificar la protección administrativa de ramas en GitHub."
+    evidence_at: sdd/gates.py:263
+    references: "sdd/gates.py:249-265, sdd/enforcement.py:227-231, .github/workflows/ci.yml:3-29"
+    fix: "Ejecutar el control completo en infraestructura protegida y exigirlo antes de integrar en main y master."
+  - severity: blocker
+    id: B05
+    title: "Revisión ligera de componentes de los candados"
+    evidence: "Se omiten sdd/state-machine/STATE_MACHINE.yaml, pyproject.toml que define el ejecutable sdd y las pruebas de los controles. La revisión ligera acepta requisitos vacíos sin comprobar independencia de familias."
+    evidence_at: sdd/gates.py:22
+    references: "sdd/gates.py:22-25,266-283, pyproject.toml:54-55, tests/test_gates.py:179-190"
+    fix: "Permitir únicamente categorías expresas, proteger toda la infraestructura de ejecución y exigir independencia también en revisión ligera."
+  - severity: blocker
+    id: B06
+    title: "El auditor puede modificar implementación"
+    evidence: "La prohibición abarca src/**/* y la implementación reside en sdd/. El modo predeterminado usa prohibiciones. Sin rol o configuración puede devolver éxito. El auditor tiene permitido AGENTS.yaml."
+    evidence_at: AGENTS.yaml:44
+    references: "AGENTS.yaml:28-47, sdd/enforcement.py:122-131, sdd/cli/commands/check_patterns.py:91-119"
+    fix: "Establecer permisos positivos estrictos, proteger la política de roles y separar permisos de escritura del auditor y constructor."
+  - severity: major
+    id: M01
+    title: "Aceptaciones sin prueba funcional"
+    evidence: "Se rechazan archivos ausentes y listas vacías, pero se omiten entradas malformadas, criterios declarativos y elementos sin nombre. Buscar texto no acredita ejecución satisfactoria en pytest. La fixture solo incluye un criterio declarativo."
+    evidence_at: sdd/cli/commands/audit.py:132
+    references: "sdd/cli/commands/audit.py:92-141, sdd/gates.py:114-117, tests/conftest.py:94-100"
+    fix: "Validar íntegramente el contrato y exigir evidencia verificable de ejecución o comprobación independiente por aceptación."
+  - severity: major
+    id: M02
+    title: "Se cuentan transiciones en lugar de rechazos"
+    evidence: "El contador editable aumenta al volver de AUDITING a IMPLEMENTING sin exigir REJECTED. La prueba realiza tres ciclos sin rechazos registrados y bloquea el siguiente regreso. La excepción humana es texto autodeclarado."
+    evidence_at: sdd/state_machine/machine.py:110
+    references: "sdd/state_machine/machine.py:109-110, sdd/gates.py:227-229, tests/test_gates.py:159-167"
+    fix: "Contar rechazos auténticos, escalar inmediatamente al tercero y exigir resolución humana verificable."
+  - severity: major
+    id: M03
+    title: "Familias determinadas por nombres autodeclarados"
+    evidence: "Una tabla fija clasifica nombres declarados por el constructor y el documento auditor. Puede aceptarse una atribución incorrecta y excluirse una familia legítima desconocida."
+    evidence_at: sdd/gates.py:47
+    references: "sdd/gates.py:28-51,198-202, sdd/state_machine/machine.py:107-108"
+    fix: "Separar herramienta, proveedor, modelo y familia. Obtener la identidad del ejecutor autenticado y admitir un registro extensible."
+  - severity: major
+    id: M04
+    title: "Excepciones administrativas demasiado amplias"
+    evidence: "Se consideran administrativos directorios completos sin verificar formato y finalidad de cada documento. La garantía de revisión del código vigente queda limitada."
+    evidence_at: sdd/gates.py:182
+    references: "sdd/gates.py:173-184,238-245,259-260"
+    fix: "Permitir exclusivamente artefactos administrativos identificados y validados individualmente."
+  - severity: minor
+    id: m01
+    title: "Detección frágil de pruebas"
+    evidence: "La búsqueda textual directa en tests/ puede excluir pruebas legítimas en subdirectorios."
+    evidence_at: sdd/cli/commands/audit.py:98
+    references: "sdd/cli/commands/audit.py:92-107"
+    fix: "Utilizar la colección real de pytest y sus identificadores."
+  - severity: minor
+    id: m02
+    title: "Procesamiento impreciso de rutas Git"
+    evidence: "Separar por espacios y analizar manualmente la salida de Git puede interpretar incorrectamente nombres legítimos."
+    evidence_at: sdd/gates.py:170
+    references: "sdd/gates.py:168-170,235-241"
+    fix: "Utilizar formatos de Git que preserven inequívocamente los nombres de archivo."
+regression_review:
+  conclusion: Se debilitó parte de la cobertura anterior. No puedo afirmar que hubiera intención de ocultarlo.
+  observations:
+    - "tests/test_audit_command.py:17-20,42,76,106 y siguientes. Numerosos casos pasan de AUDITING a DRAFT y dejan de ejercer el bloqueo."
+    - "tests/conftest.py:94-100. Un único criterion permite superar conformidad sin demostrar una prueba ejecutable."
+    - "tests/test_state_machine.py:175-183. El rechazo sustituye el caso exitoso de COMPLETED. El cambio está parcialmente justificado, pero desaparece la comprobación anterior de completed_phases."
+    - "tests/test_gates.py:77-80. La fixture fabrica aprobaciones y comprueba formato y flujo sin demostrar autenticidad."
+    - "tests/test_gates.py:159-167. Las transiciones no demuestran tres veredictos rechazados."
+    - "tests/test_gates.py:179-190. Se consolida una revisión ligera sin requisitos."
+recommendation: No integrar este SHA en master. Solicitar a Claude otra ronda.
+priorities:
+  - Proteger la fuente de verdad del contrato y del estado.
+  - Autenticar aprobaciones humanas y veredictos independientes.
+  - Hacer obligatorio el control completo en el servidor.
+  - Aplicar separación efectiva de permisos entre auditor y constructor.
+  - Cerrar las excepciones de revisión ligera.
+  - Incorporar pruebas adversariales sobre los seis bloqueantes.
