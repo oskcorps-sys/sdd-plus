@@ -722,7 +722,7 @@ def test_empty_light_paths_disable_light_review(closed, path):
         gates.check_push(closed, off, light(closed, commit(closed)))
 
 
-@pytest.mark.parametrize("kept", [[], [1]])
+@pytest.mark.parametrize("kept", [[], [1], [0]])
 def test_contract_push_cannot_drop_completed_phases(closed, kept):
     write(closed, STATE, {**saved_state(closed), "completed_phases": [0, 1]})
     base = commit(closed)

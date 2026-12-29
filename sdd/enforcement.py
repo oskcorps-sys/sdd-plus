@@ -143,7 +143,7 @@ def check_files(
     role: str,
     forbidden_patterns: list[str],
     allowed_patterns: list[str] | None = None,
-    mode: str = "denylist",
+    mode: str = "strict_allowlist",
 ) -> list[Violation]:
     """Return file-pattern violations for *role*.
 

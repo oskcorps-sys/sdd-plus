@@ -1,0 +1,28 @@
+commit: 689b8777e642919066d3f1353ce0e38f48f935f4
+auditor_model: Gemini (Google)
+tier: full
+verdict: APPROVED
+tests_run: true
+requirements:
+  - id: test_check_files_is_strict_by_default
+    met: true
+    evidence: "check_files defaults to mode='strict_allowlist'; calling check_files(['pyproject.toml'], 'implementer', []) returns a not_allowed violation while mode='denylist' returns []. test_check_files_is_strict_by_default ran and passed in pytest (449 passed, 92.10% coverage)."
+    evidence_at: sdd/enforcement.py:146
+  - id: test_contract_push_cannot_drop_completed_phases
+    met: true
+    evidence: "Parametrized test now includes kept=[0] alongside [] and [1], verifying that dropping only the just-closed phase 1 raises GateError('cannot lose phases'); all three parameter cases ran and passed in pytest."
+    evidence_at: tests/test_gates.py:725
+  - id: criterion_existing_tests_not_weakened
+    met: true
+    evidence: "Diff under tests/ modifies only the four allowed check_files calls in tests/test_enforcement.py to pass mode='denylist' without changing any assertion, adds test_check_files_is_strict_by_default and kept=[0] in tests/test_gates.py, removes no tests, and leaves .github/workflows, AGENTS.yaml, role permissions, and version untouched."
+    evidence_at: tests/test_enforcement.py:136
+  - id: criterion_coverage
+    met: true
+    evidence: "Full suite run on Python 3.13.18 at commit 689b8777e642919066d3f1353ce0e38f48f935f4 passed 449/449 tests with 92.10% total coverage (>= 85%)."
+    evidence_at: sdd/artifacts/PHASE_9_AUDIT.yaml:13
+findings:
+  - severity: minor
+    title: Direct Python callers passing an unknown mode to check_files fail open
+    evidence: "check_files checks `if mode == 'strict_allowlist'` without validating that mode is one of {'denylist', 'strict_allowlist'}, so a direct Python caller passing a typo like mode='strict' silently behaves like denylist (CLI validates via get_enforcement_mode first)."
+    evidence_at: sdd/enforcement.py:166
+    fix: Validate mode in check_files against {'denylist', 'strict_allowlist'} and raise ValueError on unknown values, matching get_enforcement_mode.

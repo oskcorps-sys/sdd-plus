@@ -133,12 +133,12 @@ class TestCheckFiles:
 
     def test_neutral_file_allowed_for_implementer(self):
         forbidden = _AGENTS_YAML["roles"]["implementer"]["forbidden_file_patterns"]
-        v = check_files(["README.md", "pyproject.toml"], "implementer", forbidden)
+        v = check_files(["README.md", "pyproject.toml"], "implementer", forbidden, mode="denylist")
         assert v == []
 
     def test_neutral_file_allowed_for_auditor(self):
         forbidden = _AGENTS_YAML["roles"]["auditor"]["forbidden_file_patterns"]
-        v = check_files(["README.md", "pyproject.toml"], "auditor", forbidden)
+        v = check_files(["README.md", "pyproject.toml"], "auditor", forbidden, mode="denylist")
         assert v == []
 
     def test_one_violation_per_file(self):
@@ -152,7 +152,12 @@ class TestCheckFiles:
         assert check_files([], "implementer", forbidden) == []
 
     def test_empty_patterns_returns_empty(self):
-        assert check_files(["sdd/artifacts/PHASE_4_SPEC.yaml"], "implementer", []) == []
+        assert check_files(["sdd/artifacts/PHASE_4_SPEC.yaml"], "implementer", [], mode="denylist") == []
+
+    def test_check_files_is_strict_by_default(self):
+        v = check_files(["pyproject.toml"], "implementer", [])
+        assert [x["reason"] for x in v] == ["not_allowed"]
+        assert check_files(["pyproject.toml"], "implementer", [], mode="denylist") == []
 
     def test_denylist_mode_allows_neutral_files(self):
         forbidden = _AGENTS_YAML["roles"]["implementer"]["forbidden_file_patterns"]
@@ -394,8 +399,8 @@ def test_neutral_file_allowed(tmp_path):
     cfg = load_agents_config(tmp_path)
     impl_forbidden = get_forbidden_patterns("implementer", cfg)
     aud_forbidden = get_forbidden_patterns("auditor", cfg)
-    assert check_files(["README.md", "pyproject.toml"], "implementer", impl_forbidden) == []
-    assert check_files(["README.md", "pyproject.toml"], "auditor", aud_forbidden) == []
+    assert check_files(["README.md", "pyproject.toml"], "implementer", impl_forbidden, mode="denylist") == []
+    assert check_files(["README.md", "pyproject.toml"], "auditor", aud_forbidden, mode="denylist") == []
 
 
 def test_install_hooks_writes_precommit(tmp_path):
