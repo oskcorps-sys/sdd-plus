@@ -161,6 +161,7 @@ def transition(
     to_state: str = typer.Argument(..., help="Target state (DRAFT, REFINED, LOCKED, IMPLEMENTING, AUDITING, COMPLETED)"),
     role: str = typer.Option(..., "--role", "-r", help="Role performing transition (implementer or auditor)"),
     executor: str = typer.Option("any", "--executor", "-e", help="Executor for this action (e.g. claude, gpt-4, llama, human)"),
+    approved_by: str = typer.Option("", "--approved-by", help="Human approving (required to lock)."),
     github: bool = typer.Option(
         False,
         "--github",
@@ -170,7 +171,11 @@ def transition(
     """Transition to a new state."""
     try:
         machine = StateMachine()
-        result = machine.transition(to_state, role)
+        result = machine.transition(
+            to_state, role,
+            executor=None if executor == "any" else executor,
+            approved_by=approved_by or None,
+        )
 
         typer.echo(f"OK: Transition successful: {result['from_state']} -> {result['to_state']}")
         typer.echo(f"  Timestamp: {result['timestamp']}")

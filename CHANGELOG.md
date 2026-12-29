@@ -2,6 +2,24 @@
 
 All notable changes to SDD+ are documented here.
 
+## [Unreleased]
+
+### Changed (breaking)
+- `sdd audit` rejects a missing or unreadable SPEC/CONTRACT, or a contract without acceptance tests.
+- LOCKED requires `--approved-by`; AUDITING requires `--executor` with a known model.
+- COMPLETED requires an APPROVED audit and an APPROVED verdict from another model family.
+- `sdd gate` compares with the contract already on the protected branch: contract first, code later.
+- Acceptance tests must run and pass; a contract needs at least one that is not a criterion.
+- AUDITING -> IMPLEMENTING needs a REJECTED audit or verdict; the third external rejection escalates.
+- A COMPLETED phase accepts no more code; an open phase cannot be abandoned; amendments are append-only.
+- Light review only when the last phase is COMPLETED. Paths without a final `/` match one exact file.
+- `sdd audit --phase N` must be the current phase. Staged checks fail if git cannot list the files.
+- This repo's `AGENTS.yaml` uses `strict_allowlist`; the pre-commit hook blocks without a role.
+
+### Added
+- Contract fingerprint, `sdd amend`, `sdd gate`, pre-push hook, 3-round cap, light review.
+- Server lock (`sdd-gate.yml`) with human approval, `model_families` and `light_review` settings.
+
 ## [0.4.0] - 2026-06-08
 
 Release hardening after PR #5, PR #6, and PR #7.

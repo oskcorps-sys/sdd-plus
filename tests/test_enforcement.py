@@ -364,8 +364,9 @@ class TestGetStagedFiles:
         staged = get_staged_files(tmp_path)
         assert "hello.txt" in staged
 
-    def test_not_a_repo_returns_empty(self, tmp_path):
-        assert get_staged_files(tmp_path) == []
+    def test_not_a_repo_fails_closed(self, tmp_path):
+        with pytest.raises(ValueError, match="git"):
+            get_staged_files(tmp_path)
 
 
 # ---------------------------------------------------------------------------

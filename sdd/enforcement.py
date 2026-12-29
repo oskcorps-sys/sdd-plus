@@ -181,25 +181,23 @@ def check_files(
 
 
 def get_staged_files(repo_root: Path | None = None) -> list[str]:
-    """Return the list of staged files via ``git diff --cached --name-only``.
-
-    Returns an empty list if git is unavailable or the path is not a repo.
-    """
+    """Return the staged files. Raises ValueError if git cannot tell: never "nothing staged"."""
     root = repo_root if repo_root is not None else Path.cwd()
     try:
+        # -z keeps names intact; without it git quotes anything that is not ASCII.
+        # --no-renames lists the old path of a moved file too.
         result = subprocess.run(
-            ["git", "diff", "--cached", "--name-only"],
+            ["git", "diff", "--cached", "--name-only", "--no-renames", "-z"],
             cwd=str(root),
             capture_output=True,
             text=True,
             encoding="utf-8",
         )
-        if result.returncode != 0:
-            return []
-        return [line for line in result.stdout.splitlines() if line.strip()]
-    except FileNotFoundError:
-        # git not on PATH
-        return []
+    except FileNotFoundError as exc:
+        raise ValueError("git is not available") from exc
+    if result.returncode != 0:
+        raise ValueError(f"git cannot list the staged files: {result.stderr.strip()}")
+    return [name for name in result.stdout.split("\0") if name]
 
 
 # ---------------------------------------------------------------------------
@@ -222,6 +220,13 @@ python -m sdd.cli.main check-patterns --staged
 def generate_hook_script() -> str:
     """Return the content of the SDD pre-commit hook script."""
     return _HOOK_TEMPLATE
+
+
+PUSH_HOOK_MARKER = "# SDD+ pre-push hook"
+_PUSH_HOOK = f"""#!/bin/sh
+{PUSH_HOOK_MARKER}
+exec sdd gate --pre-push
+"""
 
 
 def install_hook(role: str, repo_root: Path | None = None) -> dict:
@@ -271,6 +276,17 @@ def install_hook(role: str, repo_root: Path | None = None) -> dict:
         hook_path.chmod(hook_path.stat().st_mode | 0o111)
     except (AttributeError, NotImplementedError):
         pass  # Windows — git for Windows uses sh.exe regardless
+
+    # pre-push: block unaudited changes from entering main/master.
+    # A foreign pre-push hook is backed up, like pre-commit.
+    push_hook = hooks_dir / "pre-push"
+    if push_hook.exists() and PUSH_HOOK_MARKER not in push_hook.read_text(encoding="utf-8"):
+        (hooks_dir / "pre-push.pre-sdd").write_bytes(push_hook.read_bytes())
+    push_hook.write_text(_PUSH_HOOK, encoding="utf-8")
+    try:
+        push_hook.chmod(push_hook.stat().st_mode | 0o111)
+    except (AttributeError, NotImplementedError):
+        pass
 
     # Write .sdd-role
     role_file = root / ".sdd-role"

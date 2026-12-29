@@ -89,11 +89,18 @@ def check_patterns(
     root = Path(repo_root) if repo_root else None
 
     active_role = role or resolve_role(root)
+    if not active_role and staged:
+        typer.echo("BLOCKED: the hook is installed but no role is set (.sdd-role or SDD_ROLE).", err=True)
+        raise typer.Exit(code=1)
     if not active_role:
         typer.echo("INFO: No role set - enforcement is a no-op (advisory mode).")
         raise typer.Exit(code=0)
 
-    target_files = _resolve_target_files(staged, files, root)
+    try:
+        target_files = _resolve_target_files(staged, files, root)
+    except ValueError as exc:
+        typer.echo(f"BLOCKED: {exc}", err=True)
+        raise typer.Exit(code=1)
     if target_files is None:
         typer.echo("INFO: No files specified and --staged not set.  Nothing to check.")
         raise typer.Exit(code=0)
@@ -102,6 +109,9 @@ def check_patterns(
         raise typer.Exit(code=0)
 
     config = load_agents_config(root)
+    if config is None and staged:
+        typer.echo("BLOCKED: AGENTS.yaml not found.", err=True)
+        raise typer.Exit(code=1)
     if config is None:
         typer.echo("INFO: AGENTS.yaml not found - enforcement disabled (no-op).")
         raise typer.Exit(code=0)
@@ -110,6 +120,10 @@ def check_patterns(
         mode = get_enforcement_mode(config)
     except ValueError as exc:
         typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1)
+
+    if active_role not in (config.get("roles") or {}):
+        typer.echo(f"BLOCKED: role '{active_role}' is not defined in AGENTS.yaml.", err=True)
         raise typer.Exit(code=1)
 
     forbidden = get_forbidden_patterns(active_role, config)

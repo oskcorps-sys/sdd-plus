@@ -12,6 +12,9 @@ from sdd.cli.main import app
 runner = CliRunner()
 
 
+from tests.conftest import seed_lock
+
+
 def _create_state_file(path, state="DRAFT", phase=1, completed=None, locked_at=None):
     data = {
         "phase": phase,
@@ -166,6 +169,7 @@ class TestTransitionCommand:
         with tempfile.TemporaryDirectory() as tmpdir:
             state_file = f"{tmpdir}/STATE_SNAPSHOT.yaml"
             _create_state_file(state_file, state="LOCKED")
+            seed_lock(state_file)
             monkeypatch.setattr("sdd.state_machine.machine.StateMachine.STATE_FILE", state_file)
 
             result = runner.invoke(app, ["transition", "IMPLEMENTING", "--role", "implementer"])

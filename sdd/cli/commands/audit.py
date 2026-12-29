@@ -4,7 +4,7 @@ The audit loop has 4 steps:
   1. Run pytest + capture coverage
   2. Verify coverage >= 85%
   3. Spec conformance: every deliverable listed in SPEC exists
-  4. Contract conformance: every acceptance test in CONTRACT exists
+  4. Contract conformance: every acceptance test in CONTRACT ran and passed
 
 Each step is a helper; `audit()` is just the orchestrator.
 """
@@ -19,6 +19,7 @@ from datetime import datetime, UTC
 from pathlib import Path
 from typing import Optional
 
+from sdd import gates
 from sdd.state_machine.machine import StateMachine
 
 app = typer.Typer()
@@ -31,11 +32,11 @@ COVERAGE_THRESHOLD = 85.0
 # ---------------------------------------------------------------------------
 
 
-def _run_tests(cov_json: str) -> tuple[bool, int]:
+def _run_tests(cov_json: str, junit: str) -> tuple[bool, int]:
     """Step 1: run pytest + write coverage report. Returns (passed, returncode)."""
     cmd = [
         sys.executable, "-m", "pytest", "tests/", "-v",
-        "--cov=sdd", f"--cov-report=json:{cov_json}",
+        "--cov=sdd", f"--cov-report=json:{cov_json}", f"--junitxml={junit}",
         "--tb=short", "--no-header", "-q",
     ]
     result = subprocess.run(cmd, capture_output=True, text=True)
@@ -66,13 +67,15 @@ def _check_spec_conformance(phase: int) -> tuple[bool, list[str]]:
     """
     spec_path = Path(f"sdd/artifacts/PHASE_{phase}_SPEC.yaml")
     if not spec_path.exists():
-        return True, []
+        return False, [str(spec_path.as_posix())]
 
     try:
         with open(spec_path, "r", encoding="utf-8") as f:
             spec_data = yaml.safe_load(f) or {}
     except Exception:
-        return True, []  # fail-open: missing/corrupt spec is a different concern
+        return False, [f"{spec_path.as_posix()} (unreadable)"]
+    if not isinstance(spec_data, dict) or not spec_data:
+        return False, [f"{spec_path.as_posix()} (empty)"]
 
     scope = spec_data.get("scope", {})
     included = scope.get("included", []) if isinstance(scope, dict) else []
@@ -86,54 +89,36 @@ def _check_spec_conformance(phase: int) -> tuple[bool, list[str]]:
     return (len(missing) == 0), missing
 
 
-def _collect_test_names() -> set[str]:
-    """Scan tests/ for `def test_*` definitions. Returns a flat set of names."""
-    names: set[str] = set()
-    tests_dir = Path("tests")
-    if not tests_dir.exists():
-        return names
-    for test_file in tests_dir.glob("test_*.py"):
-        try:
-            content = test_file.read_text(encoding="utf-8", errors="ignore")
-        except OSError:
-            continue
-        for line in content.splitlines():
-            stripped = line.strip()
-            if stripped.startswith("def test_"):
-                names.add(stripped.split("(")[0].replace("def ", ""))
-    return names
-
-
-def _check_contract_conformance(phase: int) -> tuple[bool, list[str]]:
-    """Step 4: every acceptance_test in CONTRACT.yaml must have a matching test.
-
-    Skips entries with `kind: criterion` (those are verified by other audit steps).
-    Returns (passed, missing_tests).
-    """
-    contract_path = Path(f"sdd/artifacts/PHASE_{phase}_CONTRACT.yaml")
-    if not contract_path.exists():
-        return True, []
-
+def _read_passed_tests(junit: str) -> set[str]:
+    """Tests that really ran and passed. Removes the report."""
     try:
-        with open(contract_path, "r", encoding="utf-8") as f:
-            contract_data = yaml.safe_load(f) or {}
-    except Exception:
-        return True, []
+        return gates.passed_tests(Path(junit))
+    finally:
+        Path(junit).unlink(missing_ok=True)
 
-    acceptance_tests = contract_data.get("acceptance_tests", [])
-    test_names = _collect_test_names()
 
-    missing: list[str] = []
-    for at in acceptance_tests:
-        if not isinstance(at, dict):
-            continue
-        if at.get("kind") == "criterion":
-            continue
-        name = at.get("name", "")
-        if name and name not in test_names:
-            missing.append(name)
+def _check_contract_conformance(phase: int, passed: set[str]) -> tuple[bool, list[str]]:
+    """Step 4: every acceptance test in the CONTRACT ran and passed.
 
-    return (len(missing) == 0), missing
+    `kind: criterion` entries cannot run; the external verdict must review each one.
+    """
+    path = f"sdd/artifacts/PHASE_{phase}_CONTRACT.yaml"
+    contract = gates._load(gates.disk_reader(Path.cwd()), path)
+    if contract is None:
+        return False, [f"{path} (missing or unreadable)"]
+    try:
+        functional, _ = gates.split_acceptance(contract)
+    except gates.GateError as exc:
+        return False, [str(exc)]
+    missing = [name for name in functional if name not in passed]
+    return not missing, missing
+
+
+def _head_commit() -> Optional[str]:
+    from sdd.git_integration import is_git_repo
+    if not is_git_repo(Path.cwd()):
+        return None
+    return (gates._git(Path.cwd(), "rev-parse", "HEAD") or "").strip() or None
 
 
 def _write_audit_file(audit_file: Path, audit_data: dict) -> None:
@@ -261,9 +246,12 @@ def audit(
     try:
         machine = StateMachine()
         state = machine.get_state()
-        audit_phase = phase or state["current_phase"]
+        audit_phase = state["current_phase"]
     except FileNotFoundError as e:
         typer.echo(f"Error: {e}", err=True)
+        raise typer.Exit(1)
+    if phase is not None and phase != audit_phase:
+        typer.echo(f"Error: phase {phase} is not the current one ({audit_phase})", err=True)
         raise typer.Exit(1)
 
     findings: list[dict] = []
@@ -271,7 +259,10 @@ def audit(
 
     # Step 1: tests
     cov_json = "coverage.json"
-    tests_pass, returncode = _run_tests(cov_json)
+    junit = "sdd-junit.xml"
+    Path(junit).unlink(missing_ok=True)
+    tests_pass, returncode = _run_tests(cov_json, junit)
+    passed = _read_passed_tests(junit)
     steps["pytest"] = {"passed": tests_pass, "returncode": returncode}
     if not tests_pass:
         findings.append({"severity": "HIGH", "description": "Test failures detected"})
@@ -300,17 +291,27 @@ def audit(
         })
 
     # Step 4: contract conformance
-    contract_pass, missing_tests = _check_contract_conformance(audit_phase)
+    contract_pass, missing_tests = _check_contract_conformance(audit_phase, passed)
     steps["contract_conformance"] = {"passed": contract_pass, "missing_tests": missing_tests}
     if missing_tests:
         findings.append({
             "severity": "MEDIUM",
-            "description": f"Missing acceptance tests: {', '.join(missing_tests[:5])}",
+            "description": f"Acceptance tests that did not run and pass: {', '.join(missing_tests[:5])}",
         })
+
+    # Step 5: the locked contract is untouched
+    try:
+        gates.check_lock(gates.disk_reader(Path.cwd()), machine._state.model_dump(mode="json"))
+        lock_pass = True
+    except gates.GateError as exc:
+        lock_pass = False
+        findings.append({"severity": "HIGH", "description": str(exc)})
+    steps["contract_lock"] = {"passed": lock_pass}
 
     # Verdict + artifact
     verdict = "APPROVED" if (
-        tests_pass
+        lock_pass
+        and tests_pass
         and coverage_pass
         and spec_pass
         and contract_pass
@@ -321,6 +322,7 @@ def audit(
         "timestamp": datetime.now(UTC).isoformat(),
         "auditor": role,
         "executor": executor,
+        "commit": _head_commit(),
         "verdict": verdict,
         "steps": steps,
         "findings": findings,

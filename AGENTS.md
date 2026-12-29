@@ -7,6 +7,12 @@
 
 ---
 
+> **Roles are not tied to a tool.** Claude Code, Codex, Antigravity or any other agent can
+> build or audit. This file's title and examples do not assign your role: the human does.
+> The auditor must use a different model family than the builder. Declare the **model**
+> (`--executor opus`, `gpt`, `gemini`), not the tool: one tool can run several families.
+> To audit, follow `sdd/skills/sdd-auditor/SKILL.md`. See `docs/GATES.md`.
+
 ## I. Role Definition
 
 You are the **Implementer Agent** (Codex / Claude Code in implementer mode). Your role:
@@ -129,7 +135,7 @@ git add sdd/artifacts/CONTRACT.yaml
 git commit -m "PHASE N: Contract committed - [key points]"
 ```
 
-From this moment: **code must match CONTRACT**. If you find CONTRACT is wrong while coding, stop and update it (with message "CONTRACT.yaml revised: [reason]"), don't rewrite code around it.
+From this moment: **code must match CONTRACT**. If you find CONTRACT is wrong while coding, stop and tell the human: only `sdd amend` with their approval changes it. Don't rewrite code around it.
 
 ### Implementation (Code matching contract)
 
@@ -275,7 +281,7 @@ Iterate until APPROVED.
 ## IV. Key Rules (Non-Negotiable)
 
 ### Rule 1: Contract is Binding
-Once you commit CONTRACT.yaml, code must match it. Don't code around the contract. If contract is wrong, update contract + explain + re-audit.
+Once you commit CONTRACT.yaml, code must match it. Don't code around the contract. If contract is wrong, stop and ask the human for `sdd amend`.
 
 ### Rule 2: Tests Must Pass
 0 failing tests. 0 skipped tests (unless documented in CONTRACT.assumptions). ≥80% coverage target, 85%+ for Phase 3+.

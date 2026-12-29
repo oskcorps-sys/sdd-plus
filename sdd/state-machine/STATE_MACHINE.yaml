@@ -1,3 +1,5 @@
+# OUTDATED: the states below differ from the implementation. The source of truth is
+# sdd/state_machine/transitions.py plus sdd/gates.py (see docs/GATES.md).
 # STATE_MACHINE.yaml - Defines valid states and transitions for SDD+
 #
 # Used by: validators (Phase 2), CLI (Phase 2+), audit (all phases)

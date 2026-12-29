@@ -33,6 +33,7 @@ sdd status
 
 # Transition state (as auditor or implementer, with any executor)
 sdd transition REFINED --role auditor --executor claude
+sdd transition LOCKED --role auditor --approved-by "Your Name"
 sdd transition IMPLEMENTING --role implementer --executor gpt-4
 
 # Run the 4-step audit loop (executor is whoever runs the audit)
@@ -116,6 +117,10 @@ Checks project readiness and reports each check as PASS, WARN, or FAIL.
 Exits 1 when required readiness checks fail.
 
 ---
+
+## Gates
+
+Hard locks on the contract, cross-model audit and pushes to main: see [docs/GATES.md](docs/GATES.md).
 
 ## Enforcement Modes
 

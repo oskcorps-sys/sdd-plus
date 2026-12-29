@@ -4,6 +4,17 @@ github_integration:
   enabled: true
   repo: "oskcorps-sys/sdd-plus"
 
+# Files outside allowed_file_patterns are refused. Only the human edits this file.
+enforcement:
+  mode: strict_allowlist
+
+# What a light review may cover here. In this repo sdd/ and tests/ are the gates themselves.
+light_review:
+  paths: ["docs/", "README.md", "CHANGELOG.md"]
+
+# New vendors go here, e.g.  acme: [roadrunner]
+model_families: {}
+
 roles:
   implementer:
     description: "Writes code, tests, contracts against locked specs"
@@ -13,12 +24,11 @@ roles:
       - "LOCKED->IMPLEMENTING"
       - "IMPLEMENTING->AUDITING"
     allowed_file_patterns:
-      - "src/**/*"
-      - "tests/**/*"
-      - "sdd/artifacts/CONTRACT*.yaml"
+      - "**/*"
     forbidden_file_patterns:
       - "sdd/artifacts/*SPEC*.yaml"
       - "sdd/artifacts/*AUDIT*.yaml"
+      - "sdd/verdicts/**/*"
       - "AGENTS.yaml"
     constraints:
       - "Cannot modify SPEC or AUDIT artifacts"
@@ -34,12 +44,15 @@ roles:
       - "AUDITING->IMPLEMENTING"
       - "*->DRAFT"
     allowed_file_patterns:
-      - "sdd/artifacts/SPEC*.yaml"
-      - "sdd/artifacts/AUDIT*.yaml"
-      - "sdd/handoffs/**/*"
-      - "AGENTS.yaml"
+      - "sdd/artifacts/*SPEC*.yaml"
+      - "sdd/artifacts/*AUDIT*.yaml"
+      - "sdd/artifacts/STATE_SNAPSHOT.yaml"
+      - "sdd/verdicts/*.yaml"
+      - "sdd/handoffs/*.md"
     forbidden_file_patterns:
       - "src/**/*"
+      - "tests/**/*"
+      - "AGENTS.yaml"
     constraints:
       - "Cannot write implementation code"
       - "Cannot skip audit step"

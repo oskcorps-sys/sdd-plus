@@ -13,6 +13,7 @@ from sdd.cli.commands.check_patterns import check_patterns
 from sdd.cli.commands.metrics import app as metrics_app
 from sdd.cli.commands.dashboard import dashboard
 from sdd.cli.commands.doctor import doctor
+from sdd.cli.commands.gate import amend, gate
 
 app = typer.Typer()
 
@@ -29,6 +30,8 @@ app.command("check-patterns")(check_patterns)
 app.add_typer(metrics_app, name="metrics")
 app.command()(dashboard)
 app.command()(doctor)
+app.command()(gate)
+app.command()(amend)
 
 
 if __name__ == "__main__":
