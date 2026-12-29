@@ -1,0 +1,25 @@
+phase: 9
+created_at: "2026-12-29T22:00:00Z"
+author: "Claude"
+title: "Phase 9 — Two minor findings from the phase 8 external verdict"
+
+description: |
+  Closes the two minor findings in sdd/verdicts/PHASE_8.yaml: direct Python callers of
+  check_files still got the permissive default, and one contract push case had no test.
+
+success_criteria:
+  - "check_files called without a mode is strict"
+  - "A contract push that drops only the just-closed phase is covered by a test"
+
+scope:
+  included:
+    - "sdd/enforcement.py — default mode of check_files"
+    - "tests/test_enforcement.py — acceptance test, four calls declare denylist"
+    - "tests/test_gates.py — one more parameter case"
+    - "CHANGELOG.md — Unreleased entry"
+  deferred:
+    - "R3-M01: moving sdd-tests out of pull_request_target. Accepted limit: no secrets, no write token."
+
+constraints:
+  - "No change to .github/workflows, AGENTS.yaml, role permissions or the package version"
+  - "An explicit mode='denylist' keeps working as today"

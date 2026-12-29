@@ -1,0 +1,39 @@
+phase: 9
+contract_id: contract-phase-9-v1
+created_at: "2026-12-29T22:00:00Z"
+status: COMMITTED
+
+specification:
+  title: "Phase 9 — Two minor findings from the phase 8 external verdict"
+  description: "See PHASE_9_SPEC.yaml."
+
+constraints:
+  - "No change to .github/workflows, AGENTS.yaml, role permissions or the package version"
+  - "An explicit mode='denylist' keeps working as today"
+  - "In tests/test_enforcement.py, existing tests may change only by adding mode='denylist' to the call in test_neutral_file_allowed_for_implementer, test_neutral_file_allowed_for_auditor, test_empty_patterns_returns_empty and test_neutral_file_allowed. No assertion changes"
+
+acceptance_tests:
+  - name: "test_check_files_is_strict_by_default"
+    given: "A file that no pattern lists"
+    when: "check_files is called without a mode"
+    then: "It returns a not_allowed violation; with mode='denylist' it returns none"
+
+  - name: "test_contract_push_cannot_drop_completed_phases"
+    given: "A protected branch with phases 0 and 1 completed, phase 1 just closed"
+    when: "A contract push drops only phase 1 (kept=[0]), or other combinations"
+    then: "The gate blocks it"
+
+  - name: "criterion_existing_tests_not_weakened"
+    kind: "criterion"
+    given: "The diff under tests/"
+    when: "The external auditor reviews it"
+    then: "Only the changes named in constraints and the new cases appear, and no test was removed"
+
+  - name: "criterion_coverage"
+    kind: "criterion"
+    given: "The whole suite"
+    when: "sdd audit runs"
+    then: "Coverage is at least 85%"
+
+defer_to_next_phase:
+  - "R3-M01, with the reason in PHASE_9_SPEC.yaml"
