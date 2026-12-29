@@ -4,6 +4,10 @@ All notable changes to SDD+ are documented here.
 
 ## [Unreleased]
 
+### Changed (breaking)
+- `check_files` called from Python without a `mode` is now `strict_allowlist`, like the CLI;
+  pass `mode="denylist"` to keep the old behavior.
+
 ## [2.0.0] - 2026-12-29
 
 ### Changed (breaking)
